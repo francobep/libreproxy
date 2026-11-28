@@ -5,8 +5,7 @@
 // imported backups) and validation of user edits. No chrome.* APIs in here.
 //
 // Everything that enters the extension from outside (a backup file, a stored
-// value) passes through normalizeConfig() or normalizePacCache() before any
-// other module sees it.
+// value) passes through normalizeConfig() before any other module sees it.
 
 /**
  * @typedef {'http' | 'https' | 'socks4' | 'socks5'} Scheme
@@ -50,16 +49,15 @@
  */
 
 /**
- * A PAC script: pasted (`script`) or downloaded from `url`.
+ * A PAC script the user pasted or typed. The extension never downloads one:
+ * a script only gets here through the options page or a backup file.
  *
  * @typedef {object} PacProfile
  * @property {string} id
  * @property {'pac'} type
  * @property {string} name
  * @property {string} color
- * @property {string} url  Empty when the script is pasted.
- * @property {string} script  Only used when `url` is empty.
- * @property {number} updateMinutes  One of PAC_INTERVALS; 0 means manual.
+ * @property {string} script
  */
 
 /**
@@ -99,18 +97,6 @@
  */
 
 /**
- * The last download of a PAC profile's URL.
- *
- * @typedef {object} PacEntry
- * @property {string} url  The URL this entry was downloaded from.
- * @property {string} script  Last good copy; empty when there never was one.
- * @property {number} fetchedAt  When `script` was downloaded (ms since epoch), or 0.
- * @property {number} checkedAt  When the last attempt was made.
- * @property {string} error  Why the last attempt failed; empty when it worked.
- */
-
-/**
- * @typedef {Record<string, PacEntry>} PacCache  Keyed by profile id.
  * @typedef {{ profileId: string, message: string }} Problem
  */
 
@@ -125,8 +111,6 @@ export const SCHEMES = ['http', 'https', 'socks4', 'socks5'];
 export const DEFAULT_PORTS = { http: 8080, https: 443, socks4: 1080, socks5: 1080 };
 /** @type {readonly RuleKind[]} */
 export const RULE_KINDS = ['host', 'url', 'regex'];
-/** @type {readonly number[]} */
-export const PAC_INTERVALS = [0, 15, 60, 180, 720, 1440];
 export const COLORS = [
   '#2f80ed',
   '#27ae60',
@@ -149,8 +133,8 @@ export const SYSTEM_PROFILE = Object.freeze(SYSTEM);
 /** @type {readonly BuiltinProfile[]} */
 export const BUILTIN_PROFILES = Object.freeze([Object.freeze(DIRECT), SYSTEM_PROFILE]);
 
-// Ids become object keys and alarm names, so they start with a letter or
-// digit: "__proto__" can never be one.
+// Ids become object keys, so they start with a letter or digit: "__proto__"
+// can never be one.
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 // A host ends up inside a PAC result string ("PROXY host:port"), so it must
 // not be able to hold a space or a semicolon.
@@ -184,14 +168,6 @@ function oneOf(list, value) {
 function text(value, max) {
   if (typeof value === 'number') return String(value).slice(0, max);
   return typeof value === 'string' ? value.slice(0, max) : '';
-}
-
-/**
- * @param {unknown} value
- * @returns {number}
- */
-function timestamp(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 /** @returns {string} */
@@ -253,7 +229,7 @@ export function createProfile(type, name, color) {
       bypass: ['localhost', '127.0.0.1', '[::1]'],
     };
   }
-  if (type === 'pac') return { id, type, name, color, url: '', script: '', updateMinutes: 0 };
+  if (type === 'pac') return { id, type, name, color, script: '' };
   return { id, type, name, color, rules: [], defaultTarget: 'direct' };
 }
 
@@ -263,38 +239,6 @@ export function createProfile(type, name, color) {
  */
 export function createRule(target = 'direct') {
   return { id: newId(), enabled: true, kind: 'host', pattern: '', target };
-}
-
-/**
- * The PAC script a PAC profile currently resolves to: the pasted script, or
- * the downloaded copy when the profile points at a URL. Null when there is
- * nothing usable yet.
- *
- * @param {PacProfile} profile
- * @param {PacCache} pacCache
- * @returns {string | null}
- */
-export function pacScriptFor(profile, pacCache) {
-  if (!profile.url) return profile.script || null;
-  const entry = pacCache[profile.id];
-  return entry && entry.url === profile.url && entry.script ? entry.script : null;
-}
-
-/**
- * True for a PAC URL that is fetched without encryption from another machine:
- * anyone on the network path could replace the script.
- *
- * @param {string} value
- * @returns {boolean}
- */
-export function isInsecurePacUrl(value) {
-  try {
-    const url = new URL(value);
-    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-    return url.protocol === 'http:' && !loopback;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -414,15 +358,9 @@ export function normalizeConfig(raw) {
         bypass: normalizeLines(item.bypass),
       });
     } else if (item.type === 'pac') {
-      profiles.push({
-        id,
-        type: 'pac',
-        name,
-        color,
-        url: text(item.url, 2000).trim(),
-        script: text(item.script, MAX_PAC_CHARS),
-        updateMinutes: oneOf(PAC_INTERVALS, item.updateMinutes) ? item.updateMinutes : 0,
-      });
+      // Only the script is kept. An address in an imported file is ignored:
+      // there is no code path that would download from it.
+      profiles.push({ id, type: 'pac', name, color, script: text(item.script, MAX_PAC_CHARS) });
     } else if (item.type === 'switch') {
       profiles.push({
         id,
@@ -445,30 +383,6 @@ export function normalizeConfig(raw) {
     if (!targets.has(profile.defaultTarget)) profile.defaultTarget = 'direct';
   }
   return { version: CONFIG_VERSION, profiles };
-}
-
-/**
- * Cleans the stored download cache. Only the service worker writes it, but it
- * is read back from storage like any other outside value.
- *
- * @param {unknown} raw
- * @returns {PacCache}
- */
-export function normalizePacCache(raw) {
-  /** @type {PacCache} */
-  const cache = Object.create(null);
-  if (!isObject(raw)) return cache;
-  for (const [id, entry] of Object.entries(raw)) {
-    if (!ID_PATTERN.test(id) || !isObject(entry)) continue;
-    cache[id] = {
-      url: text(entry.url, 2000),
-      script: text(entry.script, MAX_PAC_CHARS),
-      fetchedAt: timestamp(entry.fetchedAt),
-      checkedAt: timestamp(entry.checkedAt),
-      error: text(entry.error, 500),
-    };
-  }
-  return cache;
 }
 
 /**
@@ -515,12 +429,8 @@ export function validateConfig(config) {
       if (profile.overrides.http) checkServer(profile.overrides.http, 'HTTP server', add);
       if (profile.overrides.https) checkServer(profile.overrides.https, 'HTTPS server', add);
     } else if (profile.type === 'pac') {
-      const url = profile.url.trim();
-      if (url) {
-        if (!isHttpUrl(url)) add('the PAC URL must be a full http:// or https:// address.');
-      } else if (!profile.script.trim()) {
-        add('enter a PAC URL or paste a PAC script.');
-      } else if (!profile.script.includes('FindProxyForURL')) {
+      if (!profile.script.trim()) add('paste a PAC script.');
+      else if (!profile.script.includes('FindProxyForURL')) {
         add('the PAC script must define FindProxyForURL.');
       }
     } else {
@@ -573,18 +483,5 @@ function checkServer(server, label, add) {
   const port = Number(server.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     add(`the ${label} port must be between 1 and 65535.`);
-  }
-}
-
-/**
- * @param {string} value
- * @returns {boolean}
- */
-function isHttpUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
   }
 }

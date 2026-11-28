@@ -9,7 +9,6 @@ import {
   COLORS,
   DEFAULT_PORTS,
   MAX_BACKUP_BYTES,
-  PAC_INTERVALS,
   RULE_KINDS,
   SCHEMES,
   allProfiles,
@@ -17,12 +16,10 @@ import {
   createProfile,
   createRule,
   findProfile,
-  isInsecurePacUrl,
   isObject,
   isSwitchTarget,
   normalizeConfig,
   normalizeLines,
-  pacScriptFor,
   validateConfig,
 } from '../lib/model.js';
 import { resolveSwitch } from '../lib/pac.js';
@@ -31,8 +28,6 @@ import { loadAll } from '../lib/store.js';
 /**
  * @typedef {import('../lib/dom.js').Children} Children
  * @typedef {import('../lib/model.js').Config} Config
- * @typedef {import('../lib/model.js').PacCache} PacCache
- * @typedef {import('../lib/model.js').PacEntry} PacEntry
  * @typedef {import('../lib/model.js').Problem} Problem
  * @typedef {import('../lib/model.js').Rule} Rule
  * @typedef {import('../lib/model.js').RuleKind} RuleKind
@@ -59,27 +54,16 @@ const KIND_PLACEHOLDERS = {
   url: 'http://example.com/api/*',
   regex: '^https?://(dev|qa)\\.example\\.com/',
 };
-/** @type {Readonly<Record<number, string>>} */
-const INTERVAL_LABELS = {
-  0: 'Only when I ask',
-  15: 'Every 15 minutes',
-  60: 'Every hour',
-  180: 'Every 3 hours',
-  720: 'Every 12 hours',
-  1440: 'Every day',
-};
 
 let draft = normalizeConfig(null);
 let savedJson = JSON.stringify(draft); // what we last read from or wrote to storage
 let activeId = 'system';
-/** @type {PacCache} */
-let pacCache = {};
 /** @type {string | null} */
 let selectedId = null;
 let dirty = false;
 let stale = false; // storage changed elsewhere while we had unsaved edits
 /** @type {(() => void)[]} */
-let afterTouch = []; // refreshers owned by the open editor (PAC status, rule tester)
+let afterTouch = []; // refreshers owned by the open editor (the rule tester)
 
 // ------------------------------------------------------------------- state
 
@@ -88,7 +72,6 @@ async function reload() {
   draft = all.config;
   savedJson = JSON.stringify(draft);
   activeId = all.activeId;
-  pacCache = all.pacCache;
   dirty = false;
   stale = false;
   if (!draft.profiles.some((profile) => profile.id === selectedId)) {
@@ -141,13 +124,11 @@ function showMessage(message) {
  */
 function onStorageChanged(changes, area) {
   if (area !== 'local') return;
-  if (changes.activeId || changes.pacCache) {
+  if (changes.activeId) {
     // Re-read rather than trust the event payload: loadAll() normalises.
     void loadAll().then((all) => {
       activeId = all.activeId;
-      pacCache = all.pacCache;
       renderSidebar();
-      for (const refresh of afterTouch) refresh();
     });
   }
   if (changes.config) {
@@ -447,119 +428,31 @@ function fixedEditor(profile) {
 // ----------------------------------------------------------------- PAC editor
 
 /**
- * @param {PacEntry | undefined} entry
- * @param {string} url
- * @returns {string}
- */
-function describeDownload(entry, url) {
-  if (!entry || entry.url !== url) return 'Not downloaded yet.';
-  /** @param {number} time */
-  const when = (time) => new Date(time).toLocaleString();
-  if (entry.error && entry.script) {
-    return `The last download failed (${entry.error}). Using the copy from ${when(entry.fetchedAt)}.`;
-  }
-  if (entry.error) return `Download failed: ${entry.error}.`;
-  return `Downloaded ${when(entry.fetchedAt)}.`;
-}
-
-/**
  * @param {PacProfile} profile
  * @returns {Children[]}
  */
 function pacEditor(profile) {
-  const status = h('p', { class: 'hint', id: 'pac-status' });
-  const insecure = h(
-    'div',
-    { class: 'notice', id: 'pac-insecure', hidden: true },
+  return [
+    h('h2', null, 'Script'),
     h(
       'p',
-      null,
-      'This address is not encrypted. Anyone between you and that server can replace the ' +
-        'script, and with it decide where your traffic goes. Use an https:// address if you can.',
+      { class: 'hint' },
+      'Paste the script here. LibreProxy never downloads one: to use a script published at an ' +
+        'address, open that address, copy the text and paste it, and do so again when it changes.',
     ),
-  );
-  const script = h('textarea', {
-    id: 'pac-script',
-    class: 'code',
-    rows: 18,
-    spellcheck: false,
-    placeholder: 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}',
-    oninput: (event) => {
-      if (profile.url.trim()) return;
-      profile.script = event.currentTarget.value;
-      touch();
-    },
-  });
-  const download = h(
-    'button',
-    {
-      type: 'button',
-      id: 'pac-download',
-      onclick: async () => {
-        download.disabled = true;
-        status.textContent = 'Downloading…';
-        await chrome.runtime.sendMessage({ type: 'refresh-pac', id: profile.id });
-        pacCache = (await loadAll()).pacCache;
-        refresh();
+    h('textarea', {
+      id: 'pac-script',
+      class: 'code',
+      rows: 18,
+      spellcheck: false,
+      value: profile.script,
+      placeholder: 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}',
+      'aria-label': 'PAC script',
+      oninput: (event) => {
+        profile.script = event.currentTarget.value;
+        touch();
       },
-    },
-    'Download now',
-  );
-
-  function refresh() {
-    const url = profile.url.trim();
-    script.readOnly = Boolean(url);
-    insecure.hidden = !isInsecurePacUrl(url);
-    if (url) {
-      script.value = pacScriptFor({ ...profile, url }, pacCache) ?? '';
-      status.textContent = dirty
-        ? 'Save your changes to download the script.'
-        : describeDownload(pacCache[profile.id], url);
-    } else {
-      if (script.value !== profile.script) script.value = profile.script;
-      status.textContent = 'No URL set: the script below is used as written.';
-    }
-    download.disabled = !url || dirty;
-  }
-  afterTouch.push(refresh);
-  refresh();
-
-  return [
-    h('h2', null, 'Script source'),
-    h(
-      'div',
-      { class: 'inline' },
-      h('input', {
-        type: 'url',
-        id: 'pac-url',
-        class: 'code',
-        value: profile.url,
-        placeholder: 'https://example.com/proxy.pac (leave empty to paste a script)',
-        spellcheck: false,
-        'aria-label': 'PAC URL',
-        oninput: (event) => {
-          profile.url = event.currentTarget.value;
-          touch();
-        },
-      }),
-      h(
-        'select',
-        {
-          value: String(profile.updateMinutes),
-          'aria-label': 'Update interval',
-          onchange: (event) => {
-            profile.updateMinutes = Number(event.currentTarget.value);
-            touch();
-          },
-        },
-        PAC_INTERVALS.map((minutes) =>
-          h('option', { value: String(minutes) }, INTERVAL_LABELS[minutes]),
-        ),
-      ),
-      download,
-    ),
-    status,
-    insecure,
+    }),
     h(
       'p',
       { class: 'hint' },
@@ -567,8 +460,6 @@ function pacEditor(profile) {
         'an auto switch rule, the script chooses the proxy for your requests and sees the ' +
         'address of each one. Only use scripts from a source you trust.',
     ),
-    h('h2', null, 'Script'),
-    script,
   ];
 }
 

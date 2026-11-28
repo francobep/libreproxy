@@ -9,18 +9,18 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 // Globals that would open a network channel, run code from a string or keep
-// data outside chrome.storage. `fetch` is allowed in exactly one file (below).
+// data outside chrome.storage. This extension makes no network request at all.
 const restrictedGlobals = [
-  { name: 'XMLHttpRequest', message: 'No network requests outside downloadPac().' },
-  { name: 'WebSocket', message: 'No network requests outside downloadPac().' },
-  { name: 'EventSource', message: 'No network requests outside downloadPac().' },
-  { name: 'WebTransport', message: 'No network requests outside downloadPac().' },
+  { name: 'fetch', message: 'LibreProxy makes no network requests.' },
+  { name: 'XMLHttpRequest', message: 'LibreProxy makes no network requests.' },
+  { name: 'WebSocket', message: 'LibreProxy makes no network requests.' },
+  { name: 'EventSource', message: 'LibreProxy makes no network requests.' },
+  { name: 'WebTransport', message: 'LibreProxy makes no network requests.' },
   { name: 'importScripts', message: 'Code is loaded only as local ES modules.' },
   { name: 'localStorage', message: 'Use chrome.storage.local.' },
   { name: 'sessionStorage', message: 'Use chrome.storage.session.' },
   { name: 'indexedDB', message: 'Use chrome.storage.local.' },
 ];
-const noFetch = { name: 'fetch', message: 'The only network request is downloadPac().' };
 
 export default [
   { ignores: ['dist/', 'node_modules/'] },
@@ -60,7 +60,7 @@ export default [
       'no-new-wrappers': 'error',
       'no-proto': 'error',
 
-      'no-restricted-globals': ['error', noFetch, ...restrictedGlobals],
+      'no-restricted-globals': ['error', ...restrictedGlobals],
       'no-restricted-properties': [
         'error',
         { object: 'navigator', property: 'sendBeacon', message: 'No network requests.' },
@@ -90,12 +90,6 @@ export default [
         },
       ],
     },
-  },
-  {
-    // The service worker holds the one network request: downloading a PAC
-    // script from the address the user entered.
-    files: ['extension/background.js'],
-    rules: { 'no-restricted-globals': ['error', ...restrictedGlobals] },
   },
   {
     files: ['eslint.config.js'],

@@ -116,16 +116,16 @@ class Env:
         self.c = start_proxy("C", self.log, credentials="alice:s3cret")
         self.d = start_proxy("D", self.log, credentials="bob:unknown")  # no profile knows this password
         self.s = start_socks5("S", self.log)
-        self.pac_a = f'function FindProxyForURL(url, host) {{ return "PROXY 127.0.0.1:{port_of(self.a)}"; }}'
-        self.pac_b = f'function FindProxyForURL(url, host) {{ return "PROXY 127.0.0.1:{port_of(self.b)}"; }}'
-        self.files = {"/proxy.pac": self.pac_b}  # what the origin serves; tests swap the PAC script
-        self.origin = start_origin(self.files)
+        self.origin = start_origin({})
         self.web = port_of(self.origin)
         self.downloads = tempfile.mkdtemp(prefix="ext-test-downloads-")
         self.profiles = self._profiles()
 
         self.browser = Browser(binary, (RESOLVER, *browser_args))
         self.browser.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": self.downloads})
+        # An ordinary web page to make requests from: the extension's own pages cannot make any.
+        # Opened before the extension exists, so no proxy setting is in the way.
+        self.probe = self.browser.open(f"http://127.0.0.1:{self.web}/probe")
         self.ext = self.browser.load_extension(str(ROOT / "extension"))
         self.worker = self.browser.attach(f"{self.ext}/background.js", kind="service_worker")
         self.page = self.browser.open(f"chrome-extension://{self.ext}/options/options.html", width=1280, height=800)
@@ -146,24 +146,7 @@ class Env:
             fixed("fn", "Via D (no password)", server("http", self.d)),
             fixed("fs", "Via SOCKS5", server("socks5", self.s)),
             fixed("fx", "Split", server("http", self.a), http=server("http", self.b)),
-            {
-                "id": "pi",
-                "type": "pac",
-                "name": "Pasted PAC",
-                "color": "#27ae60",
-                "url": "",
-                "script": nested_pac,
-                "updateMinutes": 0,
-            },
-            {
-                "id": "pr",
-                "type": "pac",
-                "name": "Remote PAC",
-                "color": "#27ae60",
-                "url": f"http://127.0.0.1:{self.web}/proxy.pac",
-                "script": "",
-                "updateMinutes": 15,
-            },
+            {"id": "pi", "type": "pac", "name": "Pasted PAC", "color": "#27ae60", "script": nested_pac},
             {
                 "id": "sw",
                 "type": "switch",
@@ -188,7 +171,8 @@ class Env:
 
     def goes(self, url: str, wanted: str, name: str) -> None:
         """Checks that a request for `url` is answered by the server whose reply starts with `wanted`."""
-        got = eventually(lambda: fetch_text(self.page, url), lambda text: text.startswith(wanted))
+        # Each attempt gives up early: one sent before a profile change took effect may never be answered.
+        got = eventually(lambda: fetch_text(self.probe, url, timeout_ms=2000), lambda text: text.startswith(wanted))
         check(name, got.startswith(wanted), f"{url} answered {got!r}, wanted it to start with {wanted!r}")
 
     def stored_config(self):
@@ -214,7 +198,7 @@ def first_run(t: Env) -> None:
 
     config = {"version": 1, "profiles": t.profiles}
     t.page.eval(f"chrome.storage.local.set({{config: {json.dumps(config)}}})")
-    t.page.wait("document.querySelectorAll('#profile-list .profile').length === 9")
+    t.page.wait("document.querySelectorAll('#profile-list .profile').length === 8")
 
 
 def fixed_servers(t: Env) -> None:
@@ -230,7 +214,7 @@ def fixed_servers(t: Env) -> None:
 
     t.activate("fx")
     t.goes("http://anything.test/three", "B|", "per-protocol override: http:// uses the HTTP server")
-    fetch_text(page, "https://secure-split.test/")
+    fetch_text(t.probe, "https://secure-split.test/")
     check(
         "per-protocol override: https:// uses the default server",
         ("A", "CONNECT", "secure-split.test:443") in t.log,
@@ -247,7 +231,7 @@ def fixed_servers(t: Env) -> None:
     # Headless has no login prompt to show, so the request just waits: time it out.
     # Proxy D only records a GET that came with the right password. (The browser's
     # own background traffic may show up there as CONNECT; that is not ours.)
-    got = fetch_text(page, "http://anything.test/six", timeout_ms=1500)
+    got = fetch_text(t.probe, "http://anything.test/six", timeout_ms=1500)
     authenticated = [entry for entry in t.log if entry[0] == "D" and entry[1] == "GET"]
     check(
         "a proxy we hold no credentials for is left to the browser's own prompt",
@@ -256,6 +240,7 @@ def fixed_servers(t: Env) -> None:
     )
 
     t.activate("direct")
+    page.wait("chrome.proxy.settings.get({}).then(d => d.value.mode === 'direct')")
     t.goes(f"http://anything.test:{web}/seven", "ORIGIN|", "Direct bypasses every proxy")
 
     t.activate("fa")
@@ -272,29 +257,16 @@ def pac_profiles(t: Env) -> None:
     t.activate("pi")
     t.goes("http://viapac.test/", "B|", "pasted PAC script is applied (non-ASCII comment included)")
     t.goes("http://other.test/", "A|", "pasted PAC script: fallthrough branch")
-
-    t.activate("pr")
-    t.goes("http://anything.test/nine", "B|", "PAC script is downloaded from its URL")
-    period = page.eval("chrome.alarms.get('pac:pr').then(a => a && a.periodInMinutes)")
-    expect("PAC update alarm follows the chosen interval", period, 15)
-
-    refresh = "chrome.runtime.sendMessage({type: 'refresh-pac', id: 'pr'})"
-    t.files["/proxy.pac"] = t.pac_a
-    entry = page.eval(refresh)
+    pac = page.eval("chrome.proxy.settings.get({}).then(d => d.value.pacScript)")
     check(
-        "refreshing a PAC profile stores the new script",
-        entry and entry["script"] == t.pac_a and not entry["error"],
-        entry,
+        "the browser is given the script itself, never an address to download it from",
+        "FindProxyForURL" in pac.get("data", "") and not pac.get("url"),
+        pac,
     )
-    t.goes("http://anything.test/ten", "A|", "refreshed PAC script takes effect")
-    t.files["/proxy.pac"] = "<html>not a pac file</html>"
-    entry = page.eval(refresh)
-    check(
-        "a failed download keeps the last good script",
-        entry and entry["script"] == t.pac_a and "FindProxyForURL" in entry["error"],
-        entry,
-    )
-    t.goes("http://anything.test/eleven", "A|", "the last good script stays in use")
+
+    build = "m => m.buildProxyConfig({type: 'pac', script: ' '}, {profiles: []})"
+    empty = page.eval(f"import('/lib/proxy.js').then({build})")
+    expect("a PAC profile without a script connects directly", empty, {"mode": "direct"})
 
 
 def auto_switch(t: Env) -> None:
@@ -342,7 +314,7 @@ def generated_pac(t: Env) -> None:
           const sw = {{rules: [{{enabled: true, kind: 'host', pattern: 'ws4.test', target: 's4'}}], defaultTarget: 't'}};
           const s4 = {{type: 'fixed', proxy: {{scheme: 'socks4', host: 'q.test', port: 1081}},
                        overrides: {{http: null, https: null}}, bypass: []}};
-          return buildSwitchPac(sw, (id) => ({{t, s4}})[id] ?? null, () => null);
+          return buildSwitchPac(sw, (id) => ({{t, s4}})[id] ?? null);
         }})()"""
     )
     check("generated PAC is pure ASCII", all(ord(ch) < 128 for ch in pac_text), "non-ASCII characters present")
@@ -393,20 +365,22 @@ def generated_pac(t: Env) -> None:
 def options_page(t: Env) -> None:
     page = t.page
 
-    # A PAC address fetched without encryption gets a warning (loopback excepted).
+    # A PAC profile takes a pasted script and nothing else.
     page.click("#new-profile")
     page.type("#new-type", "pac")
+    page.type("#new-name", "Corp PAC")
     page.click("#new-dialog button[value=ok]")
-    page.wait("!!document.querySelector('#pac-url')")
-    hidden = "document.querySelector('#pac-insecure').hidden"
-    page.type("#pac-url", "http://pac.corp.test/proxy.pac")
-    expect("a plain http:// PAC address is flagged as replaceable in transit", page.eval(hidden), False)
-    page.type("#pac-url", "https://pac.corp.test/proxy.pac")
-    expect("an https:// PAC address is not flagged", page.eval(hidden), True)
-    page.type("#pac-url", "http://127.0.0.1:8080/proxy.pac")
-    expect("a PAC address on this machine is not flagged", page.eval(hidden), True)
+    page.wait("!!document.querySelector('#pac-script')")
+    page.click("#save")
+    problems = page.eval("document.querySelector('#problems').innerText")
+    check("saving a PAC profile without a script is refused", "paste a PAC script" in problems, problems)
+    page.type("#pac-script", "function pick() { return 'DIRECT'; }")
+    page.click("#save")
+    problems = page.eval("document.querySelector('#problems').innerText")
+    check("a PAC script without FindProxyForURL is refused", "must define FindProxyForURL" in problems, problems)
+    expect("neither attempt was stored", len(t.stored_config()["profiles"]), 8)
     page.click("#discard")
-    page.wait("document.querySelectorAll('#profile-list .profile').length === 9")
+    page.wait("document.querySelectorAll('#profile-list .profile').length === 8")
 
     page.click("#new-profile")
     page.type("#new-type", "fixed")
@@ -416,7 +390,7 @@ def options_page(t: Env) -> None:
     page.click("#save")
     problems = page.eval("document.querySelector('#problems').innerText")
     check("saving a proxy without a host is refused, with a reason", "needs a host" in problems, problems)
-    expect("refused changes are not stored", len(t.stored_config()["profiles"]), 9)
+    expect("refused changes are not stored", len(t.stored_config()["profiles"]), 8)
 
     page.type("[aria-label='Default: host']", "bad host;x")
     page.click("#save")
@@ -462,16 +436,16 @@ def backup_round_trip(t: Env) -> None:
     data = json.loads(backup.read_text())
     check(
         "export writes a backup of the saved profiles",
-        data.get("app") == "libreproxy" and len(data["config"]["profiles"]) == 10,
+        data.get("app") == "libreproxy" and len(data["config"]["profiles"]) == 9,
         backup.name,
     )
 
     page.click("#profile-list .profile[data-id=fb]")
     page.click("#delete-profile")
     page.click("#confirm-ok")
-    page.wait("document.querySelectorAll('#profile-list .profile').length === 9")
+    page.wait("document.querySelectorAll('#profile-list .profile').length === 8")
     page.click("#save")
-    after_delete = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 9 && d.config)")
+    after_delete = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 8 && d.config)")
     auto = next(p for p in after_delete["profiles"] if p["id"] == "sw")
     check(
         "deleting a profile repoints the rules that used it to Direct",
@@ -482,7 +456,7 @@ def backup_round_trip(t: Env) -> None:
     set_file_input(page, "#import-file", str(backup))
     page.wait("document.querySelector('#confirm-dialog').open")
     page.click("#confirm-ok")
-    restored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 10 && d.config)")
+    restored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 9 && d.config)")
     expect("importing the backup restores every profile", restored, before)
     active = page.eval("chrome.storage.local.get('activeId').then(d => d.activeId)")
     expect("importing keeps the active profile", active, "sw")
@@ -530,7 +504,7 @@ def toolbar_popup(t: Env) -> None:
     site.close()
 
     popup = t.browser.open(f"chrome-extension://{t.ext}/popup/popup.html", width=320, height=520)
-    popup.wait("document.querySelectorAll('.profile').length === 12")
+    popup.wait("document.querySelectorAll('.profile').length === 11")
     name = popup.eval("document.querySelector('.profile.active .name').textContent")
     expect("popup marks the active profile", name, "Auto")
     t.shot(popup, "popup.png")
@@ -557,13 +531,19 @@ def hardening(t: Env) -> None:
                 "proxy": {"scheme": "http", "host": "evil.test:1; PROXY other.test", "port": 8080},
             },
             {"id": "ok", "type": "nonsense", "name": "y"},
+            {"id": "pz", "type": "pac", "name": "z", "url": "http://evil.test/x.pac", "updateMinutes": 15},
         ]
     }
     cleaned = page.eval(f"import('/lib/model.js').then(m => m.normalizeConfig({json.dumps(hostile)}).profiles)")
     check(
         "untrusted settings are normalised: bad host dropped, reserved id replaced, unknown type removed",
-        len(cleaned) == 1 and cleaned[0]["proxy"]["host"] == "" and cleaned[0]["id"] != "__proto__",
+        len(cleaned) == 2 and cleaned[0]["proxy"]["host"] == "" and cleaned[0]["id"] != "__proto__",
         cleaned,
+    )
+    check(
+        "an address in an imported PAC profile is dropped: nothing is ever downloaded from it",
+        sorted(cleaned[1]) == ["color", "id", "name", "script", "type"] and cleaned[1]["script"] == "",
+        cleaned[1],
     )
 
     # A rule pattern that tries to break out of the generated script stays data.
@@ -576,7 +556,7 @@ def hardening(t: Env) -> None:
         f"""(async () => {{
           const {{ buildSwitchPac }} = await import('/lib/pac.js');
           const fa = {json.dumps(t.profiles[0])};
-          return buildSwitchPac({json.dumps(injected)}, (id) => (id === 'fa' ? fa : null), () => null);
+          return buildSwitchPac({json.dumps(injected)}, (id) => (id === 'fa' ? fa : null));
         }})()"""
     )
     answers = run_pac(t, pac_text, [("http://x.test/", "x.test"), (payload, "q.test")])
@@ -612,6 +592,10 @@ def hardening(t: Env) -> None:
         }})"""
     )
     check("the content security policy blocks resources from the network", "img-src" in violated, violated)
+
+    attempt = f"fetch('http://127.0.0.1:{t.web}/echo').then(() => 'allowed', () => 'blocked')"
+    expect("the extension's pages cannot make network requests", page.eval(attempt), "blocked")
+    expect("the service worker cannot make network requests", t.worker.eval(attempt), "blocked")
 
     seen = eventually(lambda: list(t.browser.problems), bool, timeout=3)
     check("the harness records such violations, so the clean-run check above means something", bool(seen), seen)

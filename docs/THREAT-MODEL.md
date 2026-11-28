@@ -17,24 +17,23 @@ be taken on trust.
 
 The extension treats all of these as untrusted:
 
-| Input                        | Enters through                         | First thing that happens to it                         |
-| ---------------------------- | -------------------------------------- | ------------------------------------------------------ |
-| Stored settings              | `loadAll()` in `lib/store.js`          | `normalizeConfig()`, `normalizePacCache()`             |
-| A backup file being imported | `readBackup()` in `options/options.js` | Size limit, `normalizeConfig()`, `validateConfig()`    |
-| What you type                | The options page and the popup         | `validateConfig()` before anything is saved            |
-| A downloaded PAC script      | `downloadPac()` in `background.js`     | Size limit; must define `FindProxyForURL`              |
-| A proxy's login challenge    | `webRequest.onAuthRequired`            | Must be a proxy challenge from a saved host and port   |
-| Messages                     | `runtime.onMessage` in `background.js` | Sender must be this extension; one message type exists |
+| Input                        | Enters through                                  | First thing that happens to it                                                   |
+| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- |
+| Stored settings              | `loadAll()` in `lib/store.js`                   | `normalizeConfig()`                                                              |
+| A backup file being imported | `readBackup()` in `options/options.js`          | Size limit, `normalizeConfig()`, `validateConfig()`                              |
+| What you type                | The options page and the popup                  | `validateConfig()` before anything is saved                                      |
+| A PAC script                 | Pasted in the options page, or in a backup file | Size limit; must define `FindProxyForURL`; run only by the browser's PAC sandbox |
+| A proxy's login challenge    | `webRequest.onAuthRequired`                     | Must be a proxy challenge from a saved host and port                             |
 
 Web pages are not on this list because they have no way in: there are no content scripts, no
-web-accessible resources and no listener for outside messages.
+web-accessible resources and no message listener of any kind. Neither is the network: the
+extension downloads nothing.
 
 ## Threats and defences
 
 ### A web page tries to reach the extension
 
-- **Defence:** the manifest exposes nothing to pages, and the only message listener ignores any
-  sender but the extension itself.
+- **Defence:** the manifest exposes nothing to pages, and the extension has no message listener.
 - **Checked by:** `tools/audit.py` (manifest keys, API list).
 
 ### Hostile data becomes code (injection)
@@ -67,11 +66,14 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 
 ### Data is sent somewhere without your knowledge
 
-- **Defence:** the extension contains one network request, the PAC download, sent without cookies
-  or referrer to the address you entered. There is no other channel in the code, and no synced
-  storage.
-- **Checked by:** the linter and the audit (exactly one `fetch`, in `background.js`; no
-  `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `storage.sync`, and so on).
+- **Defence:** the extension makes no network request. There is no `fetch` or other network
+  channel in the code, and the content security policy has no `connect-src`, so the browser
+  refuses any connection from the extension's pages and its service worker. Nothing is put in
+  synced storage.
+- **Checked by:** the linter and the audit (no `fetch`, `XMLHttpRequest`, `WebSocket`,
+  `sendBeacon`, `storage.sync`, and so on; the policy text is pinned); tests "the extension's
+  pages cannot make network requests" and "the service worker cannot make network requests".
+- **Limit:** a saved login is sent to the proxy that asks for it (see above).
 
 ### Importing a file changes where traffic goes
 
@@ -81,13 +83,15 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 - **Checked by:** tests "importing keeps the active profile" and "a rejected import changes
   nothing".
 
-### A PAC script is replaced on its way to you
+### A PAC script changes without your knowledge
 
-- **Defence:** the options page warns when a PAC address uses plain `http://` to another machine.
-  A failed or malformed download never replaces the last good copy.
-- **Checked by:** tests "a plain http:// PAC address is flagged as replaceable in transit" and "a
-  failed download keeps the last good script".
-- **Limit:** the warning does not stop you. See "A PAC script is trusted" below.
+- **Defence:** LibreProxy never downloads a PAC script, and never gives the browser an address to
+  download one from. A PAC profile holds the text you pasted; it changes only when you paste
+  something else or import a backup. An address found in an imported file is dropped.
+- **Checked by:** the audit ("a PAC script is never given to the browser as an address"); tests
+  "the browser is given the script itself, never an address to download it from" and "an address
+  in an imported PAC profile is dropped: nothing is ever downloaded from it".
+- **Limit:** what you paste is still a program. See "A PAC script is trusted" below.
 
 ### The published extension is not this source
 
@@ -129,8 +133,6 @@ These are real, and worth knowing before you rely on LibreProxy.
   that asks for one, a login saved in another profile for the same host and port is used.
 - **Slow rules.** A regular expression rule that backtracks badly can make the browser slow to
   pick a proxy. Rules come from you or from a backup you chose to import.
-- **A first download can be left to the browser.** If a PAC script has never been downloaded
-  successfully, the browser is given its address and fetches it itself.
 - **Out of scope:** malware or another person with access to your browser profile, another
   extension with the `proxy` permission (the popup shows when one is in control), and bugs in the
   browser.

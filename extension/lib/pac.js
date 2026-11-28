@@ -18,7 +18,6 @@
  * @typedef {import('./model.js').Rule} Rule
  * @typedef {import('./model.js').Profile} Profile
  * @typedef {import('./model.js').FixedProfile} FixedProfile
- * @typedef {import('./model.js').PacProfile} PacProfile
  * @typedef {import('./model.js').SwitchProfile} SwitchProfile
  */
 
@@ -286,15 +285,11 @@ function pacTarget(script) {
 
 /**
  * @param {Profile | null} profile
- * @param {(profile: PacProfile) => string | null} pacScriptOf
  * @returns {string}
  */
-function targetSource(profile, pacScriptOf) {
+function targetSource(profile) {
   if (profile?.type === 'fixed') return fixedTarget(profile);
-  if (profile?.type === 'pac') {
-    const script = pacScriptOf(profile);
-    return script ? pacTarget(script) : DIRECT_TARGET;
-  }
+  if (profile?.type === 'pac' && profile.script.trim()) return pacTarget(profile.script);
   return DIRECT_TARGET;
 }
 
@@ -303,10 +298,9 @@ function targetSource(profile, pacScriptOf) {
  *
  * @param {SwitchProfile} profile
  * @param {(id: string) => Profile | null} lookup
- * @param {(profile: PacProfile) => string | null} pacScriptOf  Null when the script is unavailable.
  * @returns {string}  Pure ASCII PAC script.
  */
-export function buildSwitchPac(profile, lookup, pacScriptOf) {
+export function buildSwitchPac(profile, lookup) {
   /** @type {string[]} */
   const targets = [];
   /** @type {Map<string, number>} */
@@ -317,7 +311,7 @@ export function buildSwitchPac(profile, lookup, pacScriptOf) {
     if (index === undefined) {
       index = targets.length;
       indexById.set(id, index);
-      targets.push(targetSource(lookup(id), pacScriptOf));
+      targets.push(targetSource(lookup(id)));
     }
     return index;
   };
