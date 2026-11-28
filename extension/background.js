@@ -2,17 +2,21 @@
 // Copyright (C) 2026 The LibreProxy authors
 //
 // Service worker. It owns everything that has to happen without a page open:
-// applying the active profile and painting the toolbar icon.
+// applying the mode in force and painting the toolbar icon.
 //
 // The extension makes no network request of its own, here or anywhere else,
 // and it sees none: it registers no request listener. When a proxy asks for a
 // login, the browser handles that with its own prompt; LibreProxy holds no
 // username or password to answer with.
 
+import { describeProfile } from './lib/model.js';
 import { buildProxyConfig } from './lib/proxy.js';
 import { loadAll } from './lib/store.js';
 
-/** @typedef {import('./lib/model.js').Profile} Profile */
+/**
+ * @typedef {import('./lib/model.js').Config} Config
+ * @typedef {import('./lib/model.js').Profile} Profile
+ */
 
 /**
  * @param {unknown} error
@@ -50,30 +54,37 @@ async function applyProxy() {
     else await chrome.proxy.settings.clear({ scope: 'regular' });
   } catch (error) {
     applyError = errorText(error);
-    console.error('[libreproxy] could not apply profile', active.name, error);
+    console.error('[libreproxy] could not apply mode', active.name, error);
   }
-  // An error reported under the previous profile says nothing about this one.
+  // An error reported under the previous mode says nothing about this one.
   await chrome.storage.session.set({ applyError, proxyError: null });
-  await paintAction(active);
+  await paintAction(active, config);
 }
 
 /**
+ * The toolbar icon: a ring in the colour of the mode. Empty for Direct, half
+ * filled for Auto (some sites go through a proxy, some do not), with a dot
+ * for everything else.
+ *
  * @param {number} size
- * @param {string} color
- * @param {boolean} withDot
+ * @param {Profile} profile
  * @returns {ImageData}
  */
-function drawIcon(size, color, withDot) {
+function drawIcon(size, profile) {
   const ctx = new OffscreenCanvas(size, size).getContext('2d');
   if (!ctx) throw new Error('No 2D canvas in this context');
   const center = size / 2;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
+  ctx.strokeStyle = profile.color;
+  ctx.fillStyle = profile.color;
   ctx.lineWidth = size * 0.13;
   ctx.beginPath();
   ctx.arc(center, center, size * 0.38, 0, Math.PI * 2);
   ctx.stroke();
-  if (withDot) {
+  if (profile.type === 'auto') {
+    ctx.beginPath();
+    ctx.arc(center, center, size * 0.38, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.fill();
+  } else if (profile.type !== 'direct') {
     ctx.beginPath();
     ctx.arc(center, center, size * 0.17, 0, Math.PI * 2);
     ctx.fill();
@@ -81,15 +92,17 @@ function drawIcon(size, color, withDot) {
   return ctx.getImageData(0, 0, size, size);
 }
 
-/** @param {Profile} profile */
-async function paintAction(profile) {
+/**
+ * @param {Profile} profile
+ * @param {Config} config
+ */
+async function paintAction(profile, config) {
   /** @type {Record<number, ImageData>} */
   const imageData = {};
-  for (const size of [16, 32]) {
-    imageData[size] = drawIcon(size, profile.color, profile.type !== 'direct');
-  }
+  for (const size of [16, 32]) imageData[size] = drawIcon(size, profile);
   await chrome.action.setIcon({ imageData });
-  await chrome.action.setTitle({ title: `LibreProxy: ${profile.name}` });
+  const detail = describeProfile(profile, config);
+  await chrome.action.setTitle({ title: `LibreProxy: ${profile.name} (${detail})` });
 }
 
 // ------------------------------------------------------------------- events

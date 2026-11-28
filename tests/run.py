@@ -119,6 +119,17 @@ class Env:
         self.web = port_of(self.origin)
         self.downloads = tempfile.mkdtemp(prefix="ext-test-downloads-")
         self.profiles = self._profiles()
+        self.rules = [
+            rule("host", "*.b.test", "fb"),
+            rule("host", "plain.test", "fb"),
+            rule("url", "http://mixed.test/api/*", "fb"),
+            rule("regex", r"^http://re[0-9]+\.test/", "fb"),
+            rule("host", "disabled.test", "fb", enabled=False),
+            rule("host", "viapac.test", "pi"),
+            rule("host", "direct.test", "direct"),
+            rule("host", "socks.test", "fs"),
+        ]
+        self.auto = {"rules": self.rules, "defaultTarget": "fa"}
 
         self.browser = Browser(binary, (RESOLVER, *browser_args))
         self.browser.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": self.downloads})
@@ -128,7 +139,7 @@ class Env:
         self.ext = self.browser.load_extension(str(ROOT / "extension"))
         self.worker = self.browser.attach(f"{self.ext}/background.js", kind="service_worker")
         self.page = self.browser.open(f"chrome-extension://{self.ext}/options/options.html", width=1280, height=800)
-        self.page.wait("!!document.querySelector('#new-profile')")
+        self.page.wait("!!document.querySelector('#nav .nav-item')")
 
     def _profiles(self) -> list[dict]:
         nested_pac = (
@@ -146,26 +157,29 @@ class Env:
             fixed("fs", "Via SOCKS5", server("socks5", self.s)),
             fixed("fx", "Split", server("http", self.a), http=server("http", self.b)),
             {"id": "pi", "type": "pac", "name": "Pasted PAC", "color": "#27ae60", "script": nested_pac},
-            {
-                "id": "sw",
-                "type": "switch",
-                "name": "Auto",
-                "color": "#9b51e0",
-                "defaultTarget": "fa",
-                "rules": [
-                    rule("host", "*.b.test", "fb"),
-                    rule("url", "http://mixed.test/api/*", "fb"),
-                    rule("regex", r"^http://re[0-9]+\.test/", "fb"),
-                    rule("host", "disabled.test", "fb", enabled=False),
-                    rule("host", "viapac.test", "pi"),
-                    rule("host", "direct.test", "direct"),
-                    rule("host", "socks.test", "fs"),
-                ],
-            },
         ]
 
-    def activate(self, profile_id: str) -> None:
-        self.page.eval(f"chrome.storage.local.set({{activeId: {json.dumps(profile_id)}}})")
+    def activate(self, mode: str) -> None:
+        """Puts a mode in force: "direct", "auto", "system", or the id of a proxy or script."""
+        self.page.eval(f"chrome.storage.local.set({{activeId: {json.dumps(mode)}}})")
+
+    def nav_count(self) -> int:
+        """How many things the options page lists on the left."""
+        return self.page.eval("document.querySelectorAll('#nav .nav-item').length")
+
+    def problems(self) -> str:
+        return self.page.eval("document.querySelector('#problems').innerText")
+
+    def popup_on(self, tab_suffix: str) -> Page:
+        """Clicks the toolbar button over the tab whose address ends in `tab_suffix`; returns the popup."""
+        self.browser.click_action(self.ext, tab_suffix)
+        popup = self.browser.attach(f"{self.ext}/popup/popup.html")
+        popup.wait("!document.querySelector('#site').hidden")
+        return popup
+
+    def close_popup(self, popup: Page) -> None:
+        popup.close()
+        eventually(self.browser.targets, lambda found: not any(i["url"].endswith("/popup.html") for i in found))
 
     def goes(self, url: str, wanted: str, name: str) -> None:
         """Checks that a request for `url` is answered by the server whose reply starts with `wanted`."""
@@ -191,24 +205,43 @@ class Env:
 
 
 def first_run(t: Env) -> None:
-    level = t.page.eval("chrome.proxy.settings.get({}).then(d => d.levelOfControl)")
+    page = t.page
+    level = page.eval("chrome.proxy.settings.get({}).then(d => d.levelOfControl)")
     expect("installing does not take over the proxy settings", level, "controllable_by_this_extension")
+    check(
+        "a fresh install opens on the first steps, with nothing to save",
+        page.eval("!!document.querySelector('#start-add') && document.querySelector('#save-bar').hidden"),
+    )
+    t.shot(page, "options-start.png")
 
-    config = {"version": 1, "profiles": t.profiles}
-    t.page.eval(f"chrome.storage.local.set({{config: {json.dumps(config)}}})")
-    t.page.wait("document.querySelectorAll('#profile-list .profile').length === 7")
+    popup = t.browser.open(f"chrome-extension://{t.ext}/popup/popup.html", width=340, height=420)
+    popup.wait("document.querySelectorAll('.mode').length === 3")
+    modes = popup.eval("[...document.querySelectorAll('.mode .name')].map(e => e.textContent)")
+    expect("with no proxy yet the popup offers Direct, Auto and System", modes, ["Direct", "Auto", "System"])
+    active = popup.eval("document.querySelector('.mode.active .name').textContent")
+    expect("...and System, which changes nothing, is the mode in force", active, "System")
+    t.shot(popup, "popup-empty.png")
+    popup.click("#add-proxy")
+    name = page.wait("document.querySelector('#editor .name')?.value")
+    expect("its Add a proxy button opens the options page on a new proxy", name, "Proxy 1")
+    page.click("#discard")
+    page.wait("!!document.querySelector('#start-add')")
+
+    config = {"version": 2, "profiles": t.profiles, **t.auto}
+    page.eval(f"chrome.storage.local.set({{config: {json.dumps(config)}}})")
+    page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
 
 
 def fixed_servers(t: Env) -> None:
     page, web = t.page, t.web
     t.activate("fa")
-    t.goes("http://anything.test/one", "A|http://anything.test/one", "proxy server profile routes through the proxy")
+    t.goes("http://anything.test/one", "A|http://anything.test/one", "a proxy in use for everything gets the traffic")
     t.goes(f"http://skip.test:{web}/x", "ORIGIN|", "bypass list entry is reached directly")
     title = page.wait("chrome.action.getTitle({}).then(t => t.includes('Via A') && t)")
-    expect("toolbar title names the active profile", title, "LibreProxy: Via A")
+    expect("toolbar title says what is in use", title, f"LibreProxy: Via A (HTTP 127.0.0.1:{port_of(t.a)})")
 
     t.activate("fb")
-    t.goes("http://anything.test/two", "B|", "switching profile switches proxy")
+    t.goes("http://anything.test/two", "B|", "choosing another proxy switches to it")
 
     t.activate("fx")
     t.goes("http://anything.test/three", "B|", "per-protocol override: http:// uses the HTTP server")
@@ -255,7 +288,7 @@ def fixed_servers(t: Env) -> None:
     level = page.wait(
         "chrome.proxy.settings.get({}).then(d => d.levelOfControl === 'controllable_by_this_extension' && d.levelOfControl)"
     )
-    expect("System proxy hands control back to the browser", level, "controllable_by_this_extension")
+    expect("System hands control back to the browser", level, "controllable_by_this_extension")
 
 
 def pac_profiles(t: Env) -> None:
@@ -272,24 +305,29 @@ def pac_profiles(t: Env) -> None:
 
     build = "m => m.buildProxyConfig({type: 'pac', script: ' '}, {profiles: []})"
     empty = page.eval(f"import('/lib/proxy.js').then({build})")
-    expect("a PAC profile without a script connects directly", empty, {"mode": "direct"})
+    expect("a script that is empty connects directly", empty, {"mode": "direct"})
 
 
-def auto_switch(t: Env) -> None:
+def auto_mode(t: Env) -> None:
     web = t.web
-    t.activate("sw")
-    t.goes("http://www.b.test/", "B|", "auto switch: host wildcard")
-    t.goes("http://b.test/", "B|", "auto switch: *.domain also covers the bare domain")
-    t.goes("http://mixed.test/api/v1", "B|", "auto switch: URL wildcard")
-    t.goes("http://mixed.test/home", "A|", "auto switch: URL wildcard does not over-match")
-    t.goes("http://re42.test/", "B|", "auto switch: URL regex")
-    t.goes("http://rex.test/", "A|", "auto switch: regex does not over-match")
-    t.goes("http://disabled.test/", "A|", "auto switch: disabled rule is ignored")
-    t.goes("http://viapac.test/", "B|", "auto switch: rule pointing at a PAC profile")
-    t.goes(f"http://direct.test:{web}/", "ORIGIN|", "auto switch: rule pointing at Direct")
-    t.goes("http://socks.test/", "S|socks.test:80", "auto switch: rule pointing at a SOCKS5 profile")
-    t.goes("http://unmatched.test/", "A|", "auto switch: default profile")
-    t.goes(f"http://skip.test:{web}/", "ORIGIN|", "auto switch: the target's bypass list still applies")
+    t.activate("auto")
+    t.goes("http://www.b.test/", "B|", "Auto: a site rule written as *.site")
+    t.goes("http://b.test/", "B|", "Auto: ...also covers the bare site")
+    t.goes("http://deep.er.plain.test/", "B|", "Auto: a site rule covers everything under the site")
+    t.goes("http://plain.test/", "B|", "Auto: ...and the site itself")
+    t.goes("http://notplain.test/", "A|", "Auto: ...but not a name that merely ends the same way")
+    t.goes("http://mixed.test/api/v1", "B|", "Auto: URL wildcard")
+    t.goes("http://mixed.test/home", "A|", "Auto: URL wildcard does not over-match")
+    t.goes("http://re42.test/", "B|", "Auto: URL regex")
+    t.goes("http://rex.test/", "A|", "Auto: regex does not over-match")
+    t.goes("http://disabled.test/", "A|", "Auto: a rule that is switched off is ignored")
+    t.goes("http://viapac.test/", "B|", "Auto: a rule that points at a script")
+    t.goes(f"http://direct.test:{web}/", "ORIGIN|", "Auto: a rule that points at Direct")
+    t.goes("http://socks.test/", "S|socks.test:80", "Auto: a rule that points at a SOCKS5 proxy")
+    t.goes("http://unmatched.test/", "A|", "Auto: every other site goes where the last line says")
+    t.goes(f"http://skip.test:{web}/", "ORIGIN|", "Auto: the proxy's own skip list still applies")
+    title = t.page.wait("chrome.action.getTitle({}).then(t => t.includes('Auto') && t)")
+    expect("toolbar title sums up Auto mode", title, "LibreProxy: Auto (7 rules, the rest Via A)")
 
 
 def run_pac(t: Env, pac_text: str, calls: list) -> list:
@@ -314,12 +352,15 @@ def generated_pac(t: Env) -> None:
     )
     pac_text = t.page.eval(
         f"""(async () => {{
-          const {{ buildSwitchPac }} = await import('/lib/pac.js');
+          const {{ buildAutoPac }} = await import('/lib/pac.js');
           const t = {json.dumps(table_profile)};
-          const sw = {{rules: [{{enabled: true, kind: 'host', pattern: 'ws4.test', target: 's4'}}], defaultTarget: 't'}};
+          const rules = [
+            {{enabled: true, kind: 'host', pattern: 'ws4.test', target: 's4'}},
+            {{enabled: true, kind: 'host', pattern: '[2001:db8::7]', target: 's4'}},
+          ];
           const s4 = {{type: 'fixed', proxy: {{scheme: 'socks4', host: 'q.test', port: 1081}},
                        overrides: {{http: null, https: null}}, bypass: []}};
-          return buildSwitchPac(sw, (id) => ({{t, s4}})[id] ?? null);
+          return buildAutoPac({{rules, defaultTarget: 't'}}, (id) => ({{t, s4}})[id] ?? null);
         }})()"""
     )
     check("generated PAC is pure ASCII", all(ord(ch) < 128 for ch in pac_text), "non-ASCII characters present")
@@ -329,6 +370,8 @@ def generated_pac(t: Env) -> None:
         (("ftp://x.test/", "x.test"), "HTTPS p.test:8443"),
         (("ws://x.test/", "x.test"), "SOCKS5 [::1]:1080"),
         (("http://ws4.test/", "ws4.test"), "SOCKS q.test:1081"),
+        (("http://[2001:db8::7]/", "[2001:db8::7]"), "SOCKS q.test:1081"),
+        (("http://[2001:db8::7]/", "2001:db8::7"), "SOCKS q.test:1081"),
         (("http://intranet/", "intranet"), "DIRECT"),
         (("http://a.suffix.test/", "a.suffix.test"), "DIRECT"),
         (("http://suffix.test/", "suffix.test"), "SOCKS5 [::1]:1080"),
@@ -347,6 +390,7 @@ def generated_pac(t: Env) -> None:
 
     urls = [
         "http://www.b.test/",
+        "https://sub.plain.test/",
         "https://mixed.test/api/v1",
         "http://mixed.test/api/v1",
         "http://re7.test/",
@@ -355,84 +399,150 @@ def generated_pac(t: Env) -> None:
     ]
     resolved = t.page.eval(
         f"""(async () => {{
-          const {{ resolveSwitch }} = await import('/lib/pac.js');
-          const sw = {json.dumps(t.profiles[-1])};
-          return {json.dumps(urls)}.map((u) => resolveSwitch(sw, u)?.target ?? null);
+          const {{ resolveAuto }} = await import('/lib/pac.js');
+          return {json.dumps(urls)}.map((u) => resolveAuto({json.dumps(t.auto)}, u)?.target ?? null);
         }})()"""
     )
     expect(
-        "rule tester agrees with the PAC (https hides the path)",
+        "the address checker agrees with the PAC (https hides the path)",
         resolved,
-        ["fb", "fa", "fb", "fb", "fa", None],
+        ["fb", "fb", "fa", "fb", "fb", "fa", None],
+    )
+
+    typed = [
+        "https://WWW.Example.com:8443/path?x=1",
+        "*.Example.com",
+        ".example.com",
+        "bücher.example",
+        "[::1]:8080",
+        "user@host.example",
+        "not a site",
+        "",
+    ]
+    cleaned = t.page.eval(f"import('/lib/model.js').then(m => {json.dumps(typed)}.map(m.cleanSite))")
+    expect(
+        "whatever is typed or pasted as a site is reduced to a host pattern",
+        cleaned,
+        ["www.example.com", "*.example.com", "example.com", "xn--bcher-kva.example", "::1", "host.example", "", ""],
+    )
+    pasted = ["socks5://127.0.0.1:1080", "proxy.corp.test:3128", "[::1]:8080", "socks://h.test", "plainhost"]
+    pasted.append("ftp://x:1")
+    parsed = t.page.eval(f"import('/lib/model.js').then(m => {json.dumps(pasted)}.map(m.parseServerText))")
+    expect(
+        "a pasted server is read as protocol, host and port",
+        parsed,
+        [
+            {"scheme": "socks5", "host": "127.0.0.1", "port": 1080},
+            {"scheme": None, "host": "proxy.corp.test", "port": 3128},
+            {"scheme": None, "host": "::1", "port": 8080},
+            {"scheme": "socks5", "host": "h.test", "port": None},
+            None,
+            None,
+        ],
     )
 
 
 def options_page(t: Env) -> None:
     page = t.page
+    stored = len(t.profiles)
 
-    # A PAC profile takes a pasted script and nothing else.
-    page.click("#new-profile")
-    page.type("#new-type", "pac")
-    page.type("#new-name", "Corp PAC")
-    page.click("#new-dialog button[value=ok]")
+    # A script takes a pasted script and nothing else.
+    page.click("#add-script")
     page.wait("!!document.querySelector('#pac-script')")
     page.click("#save")
-    problems = page.eval("document.querySelector('#problems').innerText")
-    check("saving a PAC profile without a script is refused", "paste a PAC script" in problems, problems)
+    check("saving a script profile without a script is refused", "paste a PAC script" in t.problems(), t.problems())
     page.type("#pac-script", "function pick() { return 'DIRECT'; }")
     page.click("#save")
-    problems = page.eval("document.querySelector('#problems').innerText")
-    check("a PAC script without FindProxyForURL is refused", "must define FindProxyForURL" in problems, problems)
-    expect("neither attempt was stored", len(t.stored_config()["profiles"]), 7)
+    refused = "must define FindProxyForURL" in t.problems()
+    check("a PAC script without FindProxyForURL is refused", refused, t.problems())
+    expect("neither attempt was stored", len(t.stored_config()["profiles"]), stored)
     page.click("#discard")
-    page.wait("document.querySelectorAll('#profile-list .profile').length === 7")
+    page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
 
-    page.click("#new-profile")
-    page.type("#new-type", "fixed")
-    page.type("#new-name", "Office")
-    page.click("#new-dialog button[value=ok]")
-    page.wait("document.querySelector('#editor .name')?.value === 'Office'")
+    host, port, protocol = (f"[aria-label='Server: {part}']" for part in ("host", "port", "protocol"))
+    page.click("#add-proxy")
+    page.wait("document.querySelector('#editor .name')?.value === 'Proxy 1'")
+    focused = page.eval("document.activeElement?.getAttribute('aria-label')")
+    expect("a new proxy opens with the cursor in its host", focused, "Server: host")
+    page.type("#editor .name", "Office")
     page.click("#save")
-    problems = page.eval("document.querySelector('#problems').innerText")
-    check("saving a proxy without a host is refused, with a reason", "needs a host" in problems, problems)
-    expect("refused changes are not stored", len(t.stored_config()["profiles"]), 7)
+    check("saving a proxy without a host is refused, with a reason", "needs a host" in t.problems(), t.problems())
+    expect("refused changes are not stored", len(t.stored_config()["profiles"]), stored)
 
-    page.type("[aria-label='Default: host']", "bad host;x")
+    page.type(host, "bad host;x")
     page.click("#save")
-    problems = page.eval("document.querySelector('#problems').innerText")
-    check("a host with spaces or separators is refused", "bare hostname" in problems, problems)
+    check("a host with spaces or separators is refused", "bare hostname" in t.problems(), t.problems())
 
-    page.type("[aria-label='Default: host']", "proxy.corp.test:3128")
-    port = page.eval("document.querySelector(\"[aria-label='Default: port']\").value")
-    expect("pasting host:port fills the port", port, "3128")
+    page.type(host, "socks5://tunnel.corp.test")
+    fields = json.dumps([protocol, host, port])
+    filled = page.eval(f"{fields}.map(q => document.querySelector(q).value)")
+    wanted = ["socks5", "tunnel.corp.test", "1080"]
+    expect("pasting an address fills protocol, host and that protocol's port", filled, wanted)
+    page.type(protocol, "http")
+    page.type(host, "proxy.corp.test:3128")
+    expect("pasting host:port fills the port", page.eval(f"document.querySelector({json.dumps(port)}).value"), "3128")
     page.type("#bypass", "localhost\n*.corp.test\n")
     page.click("#save")
-    stored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.find(p => p.name === 'Office'))")
+    find = "d.config.profiles.find(p => p.name === 'Office')"
+    office = page.wait(f"chrome.storage.local.get('config').then(d => {find})")
     check(
-        "a profile created in the options page is stored",
-        stored["proxy"]["host"] == "proxy.corp.test"
-        and stored["proxy"]["port"] == 3128
-        and stored["bypass"] == ["localhost", "*.corp.test"],
-        stored,
+        "a proxy created in the options page is stored",
+        office["proxy"] == {"scheme": "http", "host": "proxy.corp.test", "port": 3128}
+        and office["bypass"] == ["localhost", "*.corp.test"],
+        office,
     )
     expect("save bar disappears after saving", page.eval("document.querySelector('#save-bar').hidden"), True)
     leftovers = [word for word in ("username", "password", "s3cret") if word in json.dumps(t.stored_config())]
     check("saving stores no login: one planted in the stored settings is gone", not leftovers, leftovers)
+    t.shot(page, "options-proxy.png")
 
-    page.click("#profile-list .profile[data-id=sw]")
+    page.click("#use-mode")
+    active = page.wait(f"chrome.storage.local.get('activeId').then(d => d.activeId === {json.dumps(office['id'])})")
+    check("a proxy can be put in use for everything from its own page", active)
+    expect("...which then says so", page.eval("document.querySelector('#use-mode').textContent"), "In use")
+
+    # The rules of Auto mode.
+    page.click("#nav .nav-item[data-id=auto]")
+    count = len(t.rules)
+    last = count + 1
     page.click("#add-rule")
-    page.type("[aria-label='Rule 8: pattern']", "*.new.test")
-    page.type("[aria-label='Rule 8: profile']", "fb")
-    page.type("#test-url", "https://deep.new.test/path")
+    page.type(f"[aria-label='Rule {last}: pattern']", "https://WWW.New.test/some/path?q=1")
+    shown = page.eval(f"document.querySelector(\"[aria-label='Rule {last}: pattern']\").value")
+    expect("an address pasted where a site goes is reduced to the site", shown, "www.new.test")
+    page.type(f"[aria-label='Rule {last}: goes through']", "fb")
+    page.type("#test-url", "deep.www.new.test/path")
     result = page.eval("document.querySelector('#test-result').textContent")
-    expect("the rule tester reflects unsaved edits", result, "Rule 8: Via B")
+    expect("the address checker reflects unsaved edits", result, f"Via Brule {last}")
+    hit = page.eval("[...document.querySelectorAll('.rule.hit input[type=text]')].map(e => e.value)")
+    expect("...and marks the rule that decides", hit, ["www.new.test"])
+
+    page.click("#add-rule")
+    page.type(f"[aria-label='Rule {last + 1}: type']", "regex")
+    page.type(f"[aria-label='Rule {last + 1}: pattern']", "(unclosed")
+    reason = page.eval("document.querySelector('.rule.has-problem .problem')?.textContent ?? ''")
+    pointed_out = "not a valid regular expression" in reason
+    check("a broken regular expression is pointed out while it is typed", pointed_out, reason)
     page.click("#save")
-    t.activate("sw")
-    t.goes("http://deep.new.test/", "B|", "a rule added in the options page is live after saving")
-    t.shot(page, "options-switch.png")
-    if t.shots:
-        page.click("#profile-list .profile[data-id=fx]")
-        t.shot(page, "options-server.png")
+    check("...and cannot be saved", f"Auto rule {last + 1}" in t.problems(), t.problems())
+    page.click(".rule.has-problem [title='Remove rule']")
+
+    page.click("#add-several")
+    page.type("#bulk-sites", "one.bulk.test\nhttps://two.bulk.test/x, one.bulk.test\nb.test\n")
+    page.type("#bulk [aria-label='Where the new rules go']", "fb")
+    page.click("#bulk-add")
+    patterns = page.eval("[...document.querySelectorAll('#rules .rule[data-id] input[type=text]')].map(e => e.value)")
+    added = patterns[count + 1 :]
+    expect("pasting several sites adds a rule for each one that has none", added, ["one.bulk.test", "two.bulk.test"])
+    page.click("#save")
+    page.wait("document.querySelector('#save-bar').hidden")
+    page.click("#use-mode")
+    t.goes("http://deep.www.new.test/", "B|", "a rule added in the options page is live after saving")
+    t.goes("http://two.bulk.test/", "B|", "...and so are the pasted ones")
+    mode = page.eval("chrome.storage.local.get('activeId').then(d => d.activeId)")
+    expect("Auto mode can be put in use from the rules page", mode, "auto")
+    page.type("#test-url", "http://mixed.test/api/v1")
+    t.shot(page, "options-rules.png")
+    page.type("#test-url", "")
 
 
 def backup_round_trip(t: Env) -> None:
@@ -442,33 +552,36 @@ def backup_round_trip(t: Env) -> None:
     backup = wait_for_file(t.downloads)
     data = json.loads(backup.read_text())
     check(
-        "export writes a backup of the saved profiles",
-        data.get("app") == "libreproxy" and len(data["config"]["profiles"]) == 8,
+        "export writes a backup of what is saved: proxies, scripts and rules",
+        data.get("app") == "libreproxy" and data["config"] == before and len(before["profiles"]) == 7,
         backup.name,
     )
     leftovers = [word for word in ("username", "password", "s3cret") if word in backup.read_text()]
     check("the backup holds no login", not leftovers, leftovers)
 
-    page.click("#profile-list .profile[data-id=fb]")
+    page.click("#nav .nav-item[data-id=fb]")
     page.click("#delete-profile")
+    warned = page.eval("document.querySelector('#confirm-message').textContent")
+    check("deleting a proxy that rules use says what will happen to them", "will go Direct" in warned, warned)
     page.click("#confirm-ok")
-    page.wait("document.querySelectorAll('#profile-list .profile').length === 7")
+    page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
     page.click("#save")
-    after_delete = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 7 && d.config)")
-    auto = next(p for p in after_delete["profiles"] if p["id"] == "sw")
+    after_delete = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 6 && d.config)")
+    wanted = sum(r["target"] in ("fb", "direct") for r in before["rules"])
     check(
-        "deleting a profile repoints the rules that used it to Direct",
-        all(r["target"] != "fb" for r in auto["rules"]) and sum(r["target"] == "direct" for r in auto["rules"]) == 6,
-        auto["rules"],
+        "deleting a proxy sends the rules that used it Direct",
+        sum(r["target"] == "direct" for r in after_delete["rules"]) == wanted
+        and all(r["target"] != "fb" for r in after_delete["rules"]),
+        after_delete["rules"],
     )
 
     set_file_input(page, "#import-file", str(backup))
     page.wait("document.querySelector('#confirm-dialog').open")
     page.click("#confirm-ok")
-    restored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 8 && d.config)")
-    expect("importing the backup restores every profile", restored, before)
+    restored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 7 && d.config)")
+    expect("importing the backup restores everything", restored, before)
     active = page.eval("chrome.storage.local.get('activeId').then(d => d.activeId)")
-    expect("importing keeps the active profile", active, "sw")
+    expect("importing keeps the mode that is in force", active, "auto")
 
     shown = "!document.querySelector('#message').hidden && document.querySelector('#message').textContent"
     junk = Path(t.downloads) / "junk.json"
@@ -502,8 +615,20 @@ def backup_round_trip(t: Env) -> None:
 def toolbar_popup(t: Env) -> None:
     """The real toolbar popup, opened by the browser over a web page."""
     page, web = t.page, t.web
-    t.activate("sw")
-    t.goes("http://unmatched.test/again", "A|", "auto switch is active again")
+    route_now = "[document.querySelector('#route .to').textContent, document.querySelector('#route .why').textContent]"
+    chosen = "document.querySelector('#choices .chip.on').textContent"
+    first_rule = "chrome.storage.local.get('config').then(d => [d.config.rules[0].pattern, d.config.rules[0].target])"
+
+    def shows(popup: Page, name: str, wanted: list[str]) -> None:
+        """Checks where the popup says the site goes. A click takes a moment to show."""
+        expect(name, eventually(lambda: popup.eval(route_now), lambda got: got == wanted, timeout=3), wanted)
+
+    def first_is(name: str, wanted: list[str]) -> None:
+        """Checks the first rule that is stored."""
+        expect(name, eventually(lambda: page.eval(first_rule), lambda got: got == wanted, timeout=3), wanted)
+
+    t.activate("auto")
+    t.goes("http://unmatched.test/again", "A|", "Auto mode is in force again")
     site = t.browser.open(f"http://www.shop.test:{web}/cart")
     t.browser.send("Page.bringToFront", session=site.session)
     address = "chrome.tabs.query({active: true, currentWindow: true}).then(tabs => tabs[0]?.url ?? null)"
@@ -512,44 +637,74 @@ def toolbar_popup(t: Env) -> None:
     # Opened by the extension rather than by a click, the popup is lent nothing.
     t.worker.eval("chrome.action.openPopup()")
     bare = t.browser.attach(f"{t.ext}/popup/popup.html")
-    bare.wait("document.querySelectorAll('.profile').length === 10")
+    bare.wait("document.querySelectorAll('.mode').length === 10")
     seen = bare.eval(f"{address}.then(url => [url, document.querySelector('#site').hidden])")
-    expect("without the tab's address the popup still lists the profiles and offers no site rule", seen, [None, True])
-    bare.close()
-    eventually(t.browser.targets, lambda found: not any(i["url"].endswith("/popup.html") for i in found))
+    expect("without the tab's address the popup lists the modes and says nothing about a site", seen, [None, True])
+    t.close_popup(bare)
 
-    t.browser.click_action(t.ext, "/cart")
-    real = t.browser.attach(f"{t.ext}/popup/popup.html")
-    real.wait("!document.querySelector('#site').hidden")
-    suggestion = real.eval("document.querySelector('#site input').value")
-    expect("a click on the toolbar button lends the popup the tab's address", suggestion, "*.shop.test")
-    status = real.eval("document.querySelector('#site .hint').textContent")
-    expect("popup shows where the site goes now", status, "No rule matches: Via A (default)")
-    real.type("#site select", "fb")
-    real.click("#site button")
-    t.goes(f"http://www.shop.test:{web}/checkout", "B|", "a rule added from the popup is live")
-    first = page.eval(
-        "chrome.storage.local.get('config').then(d => d.config.profiles.find(p => p.id === 'sw').rules[0].pattern)"
+    real = t.popup_on("/cart")
+    host = real.eval("document.querySelector('#site .host').textContent")
+    expect("a click on the toolbar button lends the popup the tab's address", host, "www.shop.test")
+    shows(real, "the popup says where the site goes now, and why", ["Via A", "no rule for this site"])
+    labels = real.eval("[...document.querySelectorAll('#choices .chip')].map(e => e.textContent)")
+    check(
+        "it offers Direct and every proxy and script for this site, with none chosen yet",
+        labels[:3] == ["No rule", "Direct", "Via A"] and len(labels) == 9 and real.eval(chosen) == "No rule",
+        labels,
     )
-    expect("the new rule goes first", first, "*.shop.test")
-    page.click("#profile-list .profile[data-id=sw]")
+    real.click("#choices .chip[data-target=fb]")
+    t.goes(f"http://www.shop.test:{web}/checkout", "B|", "one click sends the site through a proxy")
+    shows(real, "...and the popup shows the new route", ["Via B", "rule: shop.test"])
+    first_is("the rule is about the site, without www, and goes first", ["shop.test", "fb"])
+    page.click("#nav .nav-item[data-id=auto]")
     shown = page.wait("document.querySelector(\"[aria-label='Rule 1: pattern']\")?.value")
-    expect("the options page picks up the popup's change", shown, "*.shop.test")
-    real.close()
+    expect("the options page picks up the popup's change", shown, "shop.test")
+    t.shot(real, "popup.png")
+
+    site.eval("window.loadedBeforeTheChange = true")
+    real.click("#reload-tab")
+    again = site.wait("!window.loadedBeforeTheChange && document.readyState === 'complete' && document.body.innerText")
+    check("the popup's reload button loads the page again, through the new route", again.startswith("B|"), again)
+    eventually(t.browser.targets, lambda found: not any(i["url"].endswith("/popup.html") for i in found))
+    site.close()
+
+    # A deeper host: the choice can be about it or about a site above it.
+    deep = t.browser.open(f"http://app.eu.shop.test:{web}/")
+    t.browser.send("Page.bringToFront", session=deep.session)
+    real = t.popup_on(f"app.eu.shop.test:{web}/")
+    scopes = real.eval("[...document.querySelectorAll('#scope option')].map(e => e.value)")
+    above = ["app.eu.shop.test", "eu.shop.test", "shop.test"]
+    expect("for a deeper host the choice can be about any site above it", scopes, above)
+    shows(real, "a rule for the site above already covers it", ["Via B", "rule: shop.test"])
+    expect("...while the host itself has no rule of its own", real.eval(chosen), "No rule")
+    real.click("#choices .chip[data-target=direct]")
+    own = ["Direct", "rule: app.eu.shop.test"]
+    shows(real, "a choice for the host wins over the rule for the site above", own)
+    real.type("#scope", "shop.test")
+    expect("the rule for the site above is still there", real.eval(chosen), "Via B")
+    real.click("#choices .chip[data-target=fs]")
+    shows(real, "changing it does not override the more specific choice", own)
+    first_is("...and keeps the rule where it was", ["app.eu.shop.test", "direct"])
+    real.type("#scope", "app.eu.shop.test")
+    real.click("#choices .chip[data-target='']")
+    shows(real, "No rule removes the host's own rule", ["Via SOCKS5", "rule: shop.test"])
+
+    real.click(".mode[data-id=direct]")
+    t.goes(f"http://anything.test:{web}/direct", "ORIGIN|", "choosing a mode in the popup applies it")
+    shows(real, "...and the popup, still open, shows it", ["Direct", "no proxy is in use"])
+    real.type("#scope", "shop.test")
+    waiting = real.eval("document.querySelector('#site .hint')?.textContent")
+    wanted = "The choice above takes effect in Auto mode."
+    expect("outside Auto mode the popup says that the site's rule is waiting", waiting, wanted)
+    real.click("#use-auto")
+    t.goes("http://www.shop.test/", "S|www.shop.test:80", "...and switches to Auto mode with one click")
+    t.close_popup(real)
+
     other = t.browser.open(f"http://www.bank.test:{web}/account")
     t.browser.send("Page.bringToFront", session=other.session)
     expect("the click lent that one tab only: another tab's address stays out of reach", t.worker.eval(address), None)
     other.close()
-    site.close()
-
-    popup = t.browser.open(f"chrome-extension://{t.ext}/popup/popup.html", width=320, height=520)
-    popup.wait("document.querySelectorAll('.profile').length === 10")
-    name = popup.eval("document.querySelector('.profile.active .name').textContent")
-    expect("popup marks the active profile", name, "Auto")
-    t.shot(popup, "popup.png")
-    popup.click(".profile[data-id=fb]")
-    t.goes("http://anything.test/twelve", "B|", "choosing a profile in the popup applies it")
-    popup.close()
+    deep.close()
 
 
 def hardening(t: Env) -> None:
@@ -577,9 +732,22 @@ def hardening(t: Env) -> None:
             },
             {"id": "ok", "type": "nonsense", "name": "y"},
             {"id": "pz", "type": "pac", "name": "z", "url": "http://evil.test/x.pac", "updateMinutes": 15},
-        ]
+            {"id": "sw", "type": "switch", "name": "old", "rules": []},
+        ],
+        "rules": [{"id": "__proto__", "kind": "exec", "pattern": 5, "target": "nowhere"}, "junk"],
+        "defaultTarget": "gone",
     }
-    cleaned = page.eval(f"import('/lib/model.js').then(m => m.normalizeConfig({json.dumps(hostile)}).profiles)")
+    whole = page.eval(f"import('/lib/model.js').then(m => m.normalizeConfig({json.dumps(hostile)}))")
+    cleaned = whole["profiles"]
+    odd = whole["rules"][0]
+    check(
+        "untrusted rules are normalised: reserved id replaced, unknown type and missing targets fall back",
+        len(whole["rules"]) == 1
+        and odd["id"] != "__proto__"
+        and (odd["kind"], odd["pattern"], odd["target"]) == ("host", "5", "direct")
+        and whole["defaultTarget"] == "direct",
+        whole,
+    )
     check(
         "untrusted settings are normalised: bad host dropped, reserved id replaced, unknown type removed",
         len(cleaned) == 2 and cleaned[0]["proxy"]["host"] == "" and cleaned[0]["id"] != "__proto__",
@@ -604,9 +772,9 @@ def hardening(t: Env) -> None:
     }
     pac_text = page.eval(
         f"""(async () => {{
-          const {{ buildSwitchPac }} = await import('/lib/pac.js');
+          const {{ buildAutoPac }} = await import('/lib/pac.js');
           const fa = {json.dumps(t.profiles[0])};
-          return buildSwitchPac({json.dumps(injected)}, (id) => (id === 'fa' ? fa : null));
+          return buildAutoPac({json.dumps(injected)}, (id) => (id === 'fa' ? fa : null));
         }})()"""
     )
     answers = run_pac(t, pac_text, [("http://x.test/", "x.test"), (payload, "q.test")])
@@ -655,7 +823,7 @@ SECTIONS = (
     first_run,
     fixed_servers,
     pac_profiles,
-    auto_switch,
+    auto_mode,
     generated_pac,
     options_page,
     backup_round_trip,

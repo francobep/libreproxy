@@ -24,7 +24,7 @@ Only the latest release gets fixes. There are no maintenance branches.
 In scope, for example:
 
 - a web page, PAC script, proxy or imported file making the extension run code, leak your
-  settings, or change the active profile;
+  settings, or change the mode that is in force;
 - the extension storing or sending a proxy login, or learning the address of a tab other than the
   one you clicked its toolbar button on;
 - a way around one of the promises in [README.md](README.md) or a check in

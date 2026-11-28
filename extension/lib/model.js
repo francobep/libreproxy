@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The LibreProxy authors
 //
-// Data model: profile shapes, normalisation of untrusted input (storage,
-// imported backups) and validation of user edits. No chrome.* APIs in here.
+// Data model: the shapes of what is stored, normalisation of untrusted input
+// (storage, imported backups) and validation of user edits. No chrome.* APIs
+// in here.
 //
 // Everything that enters the extension from outside (a backup file, a stored
 // value) passes through normalizeConfig() before any other module sees it.
+//
+// The words the interface uses:
+//   proxy   a "fixed" profile: one server (optionally another for http:// or
+//           https:// sites) and a list of hosts that skip it
+//   script  a "pac" profile: a PAC script the user pasted
+//   mode    what is in force: Direct, Auto, System, or one proxy or script
+//           for everything
+//   rule    in Auto mode, sends the sites that match a pattern to a proxy, a
+//           script or Direct
 
 /**
  * @typedef {'http' | 'https' | 'socks4' | 'socks5'} Scheme
  * @typedef {'host' | 'url' | 'regex'} RuleKind
- * @typedef {'fixed' | 'pac' | 'switch'} UserProfileType
+ * @typedef {'fixed' | 'pac'} UserProfileType
  */
 
 /**
@@ -24,11 +34,12 @@
  */
 
 /**
- * A profile that always exists and cannot be edited.
+ * A mode that always exists and cannot be removed. "auto" takes its rules
+ * from the config itself.
  *
  * @typedef {object} BuiltinProfile
- * @property {'direct' | 'system'} id
- * @property {'direct' | 'system'} type
+ * @property {'direct' | 'auto' | 'system'} id
+ * @property {'direct' | 'auto' | 'system'} type
  * @property {string} name
  * @property {string} color
  */
@@ -60,30 +71,28 @@
  */
 
 /**
- * One auto switch rule.
+ * One rule of Auto mode.
  *
  * @typedef {object} Rule
  * @property {string} id
  * @property {boolean} enabled
- * @property {RuleKind} kind
+ * @property {RuleKind} kind  "host": a site and its subdomains, or a host
+ *   with wildcards. "url": a whole address with wildcards. "regex": a regular
+ *   expression over the address.
  * @property {string} pattern
- * @property {string} target  Id of a direct, fixed or pac profile.
+ * @property {string} target  "direct", or the id of a proxy or a script.
  */
 
 /**
- * Picks a profile per request with an ordered list of rules.
+ * The part of the config that Auto mode runs on.
  *
- * @typedef {object} SwitchProfile
- * @property {string} id
- * @property {'switch'} type
- * @property {string} name
- * @property {string} color
- * @property {Rule[]} rules
- * @property {string} defaultTarget  Used when no rule matches.
+ * @typedef {object} AutoRules
+ * @property {Rule[]} rules  Checked from the top; the first match decides.
+ * @property {string} defaultTarget  Where the sites that match no rule go.
  */
 
 /**
- * @typedef {FixedProfile | PacProfile | SwitchProfile} UserProfile
+ * @typedef {FixedProfile | PacProfile} UserProfile
  * @typedef {BuiltinProfile | UserProfile} Profile
  */
 
@@ -92,14 +101,21 @@
  *
  * @typedef {object} Config
  * @property {number} version
- * @property {UserProfile[]} profiles
+ * @property {UserProfile[]} profiles  The proxies and scripts.
+ * @property {Rule[]} rules  See AutoRules.
+ * @property {string} defaultTarget  See AutoRules.
  */
 
 /**
- * @typedef {{ profileId: string, message: string }} Problem
+ * Something that keeps a draft from being saved.
+ *
+ * @typedef {object} Problem
+ * @property {string} where  The id of the proxy or script, or "auto".
+ * @property {string} [ruleId]  The rule at fault, when it is one.
+ * @property {string} message
  */
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 export const MAX_PAC_CHARS = 2_000_000;
 /** Largest backup file the options page will read. */
 export const MAX_BACKUP_BYTES = 20_000_000;
@@ -124,13 +140,19 @@ export const COLORS = [
 /** @type {BuiltinProfile} */
 const DIRECT = { id: 'direct', type: 'direct', name: 'Direct', color: '#8a9099' };
 /** @type {BuiltinProfile} */
-const SYSTEM = { id: 'system', type: 'system', name: 'System proxy', color: '#5b6470' };
+const AUTO = { id: 'auto', type: 'auto', name: 'Auto', color: '#9b51e0' };
+/** @type {BuiltinProfile} */
+const SYSTEM = { id: 'system', type: 'system', name: 'System', color: '#5b6470' };
 
+/** No proxy at all. */
+export const DIRECT_PROFILE = Object.freeze(DIRECT);
+/** Each site goes where the rules say. */
+export const AUTO_PROFILE = Object.freeze(AUTO);
 /** Leaves the browser's proxy settings alone; what a fresh install uses. */
 export const SYSTEM_PROFILE = Object.freeze(SYSTEM);
 
 /** @type {readonly BuiltinProfile[]} */
-export const BUILTIN_PROFILES = Object.freeze([Object.freeze(DIRECT), SYSTEM_PROFILE]);
+export const BUILTIN_PROFILES = Object.freeze([DIRECT_PROFILE, AUTO_PROFILE, SYSTEM_PROFILE]);
 
 // Ids become object keys, so they start with a letter or digit: "__proto__"
 // can never be one.
@@ -138,6 +160,8 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 // A host ends up inside a PAC result string ("PROXY host:port"), so it must
 // not be able to hold a space or a semicolon.
 const HOST_PATTERN = /^[a-z0-9._:-]+$/;
+// [protocol://]host[:port], as someone would paste it.
+const SERVER_TEXT = /^(?:([a-z0-9]+):\/\/)?(\[[0-9a-f:.]+\]|[^:/\s]+)(?::(\d{1,5}))?\/?$/i;
 
 /**
  * @param {unknown} value
@@ -192,13 +216,43 @@ export function findProfile(config, id) {
 }
 
 /**
- * Auto switch rules can only point at profiles that a PAC script can express.
+ * What a rule can send a site to: Direct, a proxy or a script.
+ *
+ * @param {Config} config
+ * @returns {Profile[]}
+ */
+export function ruleTargets(config) {
+  return [DIRECT_PROFILE, ...config.profiles];
+}
+
+/**
+ * One line that says what a mode does, for lists.
  *
  * @param {Profile} profile
- * @returns {boolean}
+ * @param {Config} config
+ * @returns {string}
  */
-export function isSwitchTarget(profile) {
-  return profile.type === 'direct' || profile.type === 'fixed' || profile.type === 'pac';
+export function describeProfile(profile, config) {
+  switch (profile.type) {
+    case 'direct':
+      return 'No proxy';
+    case 'system':
+      return 'Browser or system settings';
+    case 'pac':
+      return 'PAC script';
+    case 'fixed': {
+      const { scheme, host, port } = profile.proxy;
+      if (!host) return 'No server yet';
+      const shown = host.includes(':') ? `[${host}]` : host;
+      return `${scheme.toUpperCase()} ${shown}:${port}`;
+    }
+    case 'auto': {
+      const live = config.rules.filter((rule) => rule.enabled && rule.pattern.trim()).length;
+      const rest = findProfile(config, config.defaultTarget)?.name ?? DIRECT_PROFILE.name;
+      if (!live) return `No rules yet: everything goes ${rest}`;
+      return `${live} ${live === 1 ? 'rule' : 'rules'}, the rest ${rest}`;
+    }
+  }
 }
 
 /**
@@ -228,8 +282,7 @@ export function createProfile(type, name, color) {
       bypass: ['localhost', '127.0.0.1', '[::1]'],
     };
   }
-  if (type === 'pac') return { id, type, name, color, script: '' };
-  return { id, type, name, color, rules: [], defaultTarget: 'direct' };
+  return { id, type, name, color, script: '' };
 }
 
 /**
@@ -238,6 +291,23 @@ export function createProfile(type, name, color) {
  */
 export function createRule(target = 'direct') {
   return { id: newId(), enabled: true, kind: 'host', pattern: '', target };
+}
+
+/**
+ * Reads a server someone pasted into the host box: "proxy.example.com:3128",
+ * "socks5://127.0.0.1:1080", "[::1]:8080".
+ *
+ * @param {string} value
+ * @returns {{ scheme: Scheme | null, host: string, port: number | null } | null}
+ *   Null when the text is a plain host name or nothing we recognise.
+ */
+export function parseServerText(value) {
+  const match = SERVER_TEXT.exec(value.trim());
+  if (!match || (!match[1] && !match[3])) return null;
+  const named = match[1]?.toLowerCase() ?? '';
+  const scheme = SCHEMES.find((item) => item === (named === 'socks' ? 'socks5' : named)) ?? null;
+  if (named && !scheme) return null;
+  return { scheme, host: normalizeHost(match[2]), port: match[3] ? Number(match[3]) : null };
 }
 
 /**
@@ -361,40 +431,27 @@ export function normalizeConfig(raw) {
       // Only the script is kept. An address in an imported file is ignored:
       // there is no code path that would download from it.
       profiles.push({ id, type: 'pac', name, color, script: text(item.script, MAX_PAC_CHARS) });
-    } else if (item.type === 'switch') {
-      profiles.push({
-        id,
-        type: 'switch',
-        name,
-        color,
-        rules: normalizeRules(item.rules),
-        defaultTarget: text(item.defaultTarget, 40),
-      });
     } else {
       continue;
     }
     seen.add(id);
   }
 
-  const targets = switchTargetIds(profiles);
-  for (const profile of profiles) {
-    if (profile.type !== 'switch') continue;
-    for (const rule of profile.rules) if (!targets.has(rule.target)) rule.target = 'direct';
-    if (!targets.has(profile.defaultTarget)) profile.defaultTarget = 'direct';
-  }
-  return { version: CONFIG_VERSION, profiles };
+  // A rule whose target is gone falls back to Direct rather than to a guess.
+  const targets = targetIds(profiles);
+  const rules = normalizeRules(isObject(raw) ? raw.rules : null);
+  for (const rule of rules) if (!targets.has(rule.target)) rule.target = DIRECT.id;
+  const wanted = text(isObject(raw) ? raw.defaultTarget : '', 40);
+  const defaultTarget = targets.has(wanted) ? wanted : DIRECT.id;
+  return { version: CONFIG_VERSION, profiles, rules, defaultTarget };
 }
 
 /**
  * @param {UserProfile[]} profiles
  * @returns {Set<string>}
  */
-function switchTargetIds(profiles) {
-  const ids = new Set(['direct']);
-  for (const profile of profiles) {
-    if (profile.type === 'fixed' || profile.type === 'pac') ids.add(profile.id);
-  }
-  return ids;
+function targetIds(profiles) {
+  return new Set([DIRECT.id, ...profiles.map((profile) => profile.id)]);
 }
 
 /**
@@ -408,48 +465,100 @@ export function validateConfig(config) {
   /** @type {Problem[]} */
   const problems = [];
   const names = new Set(BUILTIN_PROFILES.map((profile) => profile.name.toLowerCase()));
-  const targets = switchTargetIds(config.profiles);
 
   for (const profile of config.profiles) {
     const label = profile.name.trim();
     /** @param {string} message */
     const add = (message) => {
-      problems.push({
-        profileId: profile.id,
-        message: `${label || 'Unnamed profile'}: ${message}`,
-      });
+      problems.push({ where: profile.id, message: `${label || 'Unnamed'}: ${message}` });
     };
 
-    if (!label) add('the profile needs a name.');
-    else if (names.has(label.toLowerCase())) add('another profile already uses this name.');
+    if (!label) add('it needs a name.');
+    else if (names.has(label.toLowerCase())) add('this name is already in use.');
     names.add(label.toLowerCase());
 
     if (profile.type === 'fixed') {
       checkServer(profile.proxy, 'default server', add);
       if (profile.overrides.http) checkServer(profile.overrides.http, 'HTTP server', add);
       if (profile.overrides.https) checkServer(profile.overrides.https, 'HTTPS server', add);
-    } else if (profile.type === 'pac') {
-      if (!profile.script.trim()) add('paste a PAC script.');
-      else if (!profile.script.includes('FindProxyForURL')) {
-        add('the PAC script must define FindProxyForURL.');
-      }
-    } else {
-      profile.rules.forEach((rule, index) => {
-        const pattern = rule.pattern.trim();
-        if (!pattern) {
-          add(`rule ${index + 1} has an empty pattern.`);
-        } else if (rule.kind === 'regex') {
-          const reason = regExpError(pattern);
-          if (reason) add(`rule ${index + 1} is not a valid regular expression (${reason}).`);
-        }
-        if (!targets.has(rule.target)) {
-          add(`rule ${index + 1} points at a profile that no longer exists.`);
-        }
-      });
-      if (!targets.has(profile.defaultTarget)) add('the default profile no longer exists.');
+    } else if (!profile.script.trim()) {
+      add('paste a PAC script.');
+    } else if (!profile.script.includes('FindProxyForURL')) {
+      add('the PAC script must define FindProxyForURL.');
     }
   }
+
+  const targets = targetIds(config.profiles);
+  config.rules.forEach((rule, index) => {
+    const reason = ruleProblem(rule, targets);
+    if (reason) {
+      problems.push({
+        where: AUTO.id,
+        ruleId: rule.id,
+        message: `Auto rule ${index + 1}: ${reason}`,
+      });
+    }
+  });
+  if (!targets.has(config.defaultTarget)) {
+    problems.push({ where: AUTO.id, message: 'Auto: choose where the other sites go.' });
+  }
   return problems;
+}
+
+/**
+ * Why a rule cannot be saved, or '' when it can.
+ *
+ * @param {Rule} rule
+ * @param {ReadonlySet<string>} targets  The ids a rule may point at.
+ * @returns {string}
+ */
+export function ruleProblem(rule, targets) {
+  const pattern = rule.pattern.trim();
+  if (!pattern) return 'write a site, or remove the rule.';
+  if (rule.kind === 'regex') {
+    const reason = regExpError(pattern);
+    if (reason) return `this is not a valid regular expression (${reason}).`;
+  } else if (rule.kind === 'host' && !cleanSite(pattern)) {
+    return 'this is not a site name.';
+  }
+  if (!targets.has(rule.target)) return 'the proxy it used no longer exists.';
+  return '';
+}
+
+/**
+ * The ids a rule of this config may point at.
+ *
+ * @param {Config} config
+ * @returns {Set<string>}
+ */
+export function ruleTargetIds(config) {
+  return targetIds(config.profiles);
+}
+
+/**
+ * Reduces what someone typed or pasted as a site to a host pattern:
+ * "https://WWW.Example.com:8443/path" -> "www.example.com". Wildcards (* and
+ * ?) are kept. International names become Punycode, which is what the
+ * browser hands to a PAC script.
+ *
+ * @param {string} value
+ * @returns {string}  '' when no host pattern can be made of it.
+ */
+export function cleanSite(value) {
+  let site = value.trim().toLowerCase();
+  site = site.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0];
+  site = site.slice(site.lastIndexOf('@') + 1);
+  if (site.startsWith('[')) site = site.slice(1).split(']')[0];
+  else site = site.replace(/:\d*$/, '');
+  site = site.replace(/^\.+|\.+$/g, '');
+  if (!site || /\s/.test(site)) return '';
+  if (/[*?]/.test(site) || site.includes(':')) return /^[a-z0-9.:*?_-]+$/.test(site) ? site : '';
+  try {
+    const { hostname } = new URL(`http://${site}`);
+    return HOST_PATTERN.test(hostname) ? hostname : '';
+  } catch {
+    return '';
+  }
 }
 
 /**

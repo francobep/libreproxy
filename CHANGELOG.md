@@ -10,13 +10,19 @@ First public version.
 
 ### Added
 
-- Proxy server profiles: HTTP, HTTPS, SOCKS4 and SOCKS5, a separate server for `http://` and
+- Modes chosen from the toolbar popup: Direct, Auto, one proxy or script for everything, or
+  System.
+- Proxies: HTTP, HTTPS, SOCKS4 and SOCKS5, a separate server for `http://` and
   `https://` sites, and a bypass list.
-- PAC script profiles: paste a script that picks the proxy.
-- Auto switch profiles: ordered rules by host wildcard, URL wildcard or URL regular expression,
-  with a default profile and a rule tester.
-- Toolbar popup to switch profile and to add a rule for the site in the current tab.
-- Export and import of all profiles as one JSON file.
+- PAC scripts: paste a script that picks the proxy.
+- Auto mode: ordered rules by site (the site and everything under it), URL wildcard or URL
+  regular expression, a choice for every other site, an address checker, and pasting many sites
+  at once.
+- One click per site: the popup shows where the site in the current tab goes and sends it
+  through any proxy, for that host or a site above it, then offers to reload the tab.
+- First steps in the options page and in the popup while there is no proxy yet.
+- A keyboard shortcut that opens the popup.
+- Export and import of everything as one JSON file.
 
 ### Security
 
@@ -30,4 +36,4 @@ First public version.
   through `activeTab`, only after a click on the toolbar button.
 - The extension makes no network request: the content security policy allows no connection, and
   PAC scripts are only ever pasted, never downloaded.
-- Imported files are size-limited and can never change which profile is active.
+- Imported files are size-limited and can never change the mode that is in force.

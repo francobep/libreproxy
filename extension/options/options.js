@@ -1,34 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The LibreProxy authors
 //
-// Options page. Edits go into a draft; nothing reaches storage (and so the
-// browser's proxy settings) until "Save changes" passes validation.
+// Options page: the proxies, the rules of Auto mode and the PAC scripts.
+// Edits go into a draft; nothing reaches storage (and so the browser's proxy
+// settings) until "Save changes" passes validation.
 
 import { $, errorText, flatten, h, readTextFile, saveFile } from '../lib/dom.js';
 import {
+  AUTO_PROFILE,
   COLORS,
   DEFAULT_PORTS,
+  DIRECT_PROFILE,
   MAX_BACKUP_BYTES,
   RULE_KINDS,
   SCHEMES,
+  SYSTEM_PROFILE,
   allProfiles,
   blankServer,
+  cleanSite,
   createProfile,
   createRule,
+  describeProfile,
   findProfile,
   isObject,
-  isSwitchTarget,
   normalizeConfig,
   normalizeLines,
+  parseServerText,
+  ruleProblem,
+  ruleTargetIds,
+  ruleTargets,
   validateConfig,
 } from '../lib/model.js';
-import { resolveSwitch } from '../lib/pac.js';
+import { resolveAuto } from '../lib/pac.js';
 import { loadAll } from '../lib/store.js';
 
 /**
  * @typedef {import('../lib/dom.js').Children} Children
  * @typedef {import('../lib/model.js').Config} Config
  * @typedef {import('../lib/model.js').Problem} Problem
+ * @typedef {import('../lib/model.js').Profile} Profile
  * @typedef {import('../lib/model.js').Rule} Rule
  * @typedef {import('../lib/model.js').RuleKind} RuleKind
  * @typedef {import('../lib/model.js').Scheme} Scheme
@@ -37,33 +47,32 @@ import { loadAll } from '../lib/store.js';
  * @typedef {import('../lib/model.js').UserProfileType} UserProfileType
  * @typedef {import('../lib/model.js').FixedProfile} FixedProfile
  * @typedef {import('../lib/model.js').PacProfile} PacProfile
- * @typedef {import('../lib/model.js').SwitchProfile} SwitchProfile
  */
 
-/** @type {readonly UserProfileType[]} */
-const PROFILE_TYPES = ['fixed', 'switch', 'pac'];
-/** @type {Readonly<Record<UserProfileType, string>>} */
-const TYPE_LABELS = { fixed: 'Proxy server', pac: 'PAC script', switch: 'Auto switch' };
 /** @type {Readonly<Record<Scheme, string>>} */
 const SCHEME_LABELS = { http: 'HTTP', https: 'HTTPS', socks4: 'SOCKS4', socks5: 'SOCKS5' };
 /** @type {Readonly<Record<RuleKind, string>>} */
-const KIND_LABELS = { host: 'Host wildcard', url: 'URL wildcard', regex: 'URL regex' };
+const KIND_LABELS = { host: 'Site', url: 'URL wildcard', regex: 'URL regex' };
 /** @type {Readonly<Record<RuleKind, string>>} */
 const KIND_PLACEHOLDERS = {
-  host: '*.example.com',
+  host: 'example.com',
   url: 'http://example.com/api/*',
   regex: '^https?://(dev|qa)\\.example\\.com/',
 };
+/** The page shown while there is nothing to edit yet. */
+const START = 'start';
 
 let draft = normalizeConfig(null);
 let savedJson = JSON.stringify(draft); // what we last read from or wrote to storage
-let activeId = 'system';
-/** @type {string | null} */
-let selectedId = null;
+let activeId = SYSTEM_PROFILE.id; // the mode in force
+// What the main panel shows: the first steps, the rules of Auto mode
+// ("auto"), or one proxy or script (its id).
+let selected = START;
 let dirty = false;
 let stale = false; // storage changed elsewhere while we had unsaved edits
+let showEmpty = false; // after a refused save, rules with nothing in them are marked too
 /** @type {(() => void)[]} */
-let afterTouch = []; // refreshers owned by the open editor (the rule tester)
+let afterTouch = []; // refreshers owned by the open editor
 
 // ------------------------------------------------------------------- state
 
@@ -74,16 +83,16 @@ async function reload() {
   activeId = all.activeId;
   dirty = false;
   stale = false;
-  if (!draft.profiles.some((profile) => profile.id === selectedId)) {
-    selectedId = draft.profiles[0]?.id ?? null;
-  }
+  showEmpty = false;
+  const shown = selected === AUTO_PROFILE.id || draft.profiles.some((item) => item.id === selected);
+  if (!shown) selected = draft.profiles.length ? AUTO_PROFILE.id : START;
   showProblems([]);
   render();
 }
 
 function touch() {
   dirty = true;
-  renderSidebar();
+  renderNav();
   renderBars();
   for (const refresh of afterTouch) refresh();
 }
@@ -91,17 +100,28 @@ function touch() {
 async function save() {
   const problems = validateConfig(draft);
   showProblems(problems);
-  if (problems.length) return;
+  if (problems.length) {
+    // Show what needs fixing, starting with the page that is open.
+    showEmpty = true;
+    if (!problems.some((problem) => problem.where === selected)) selected = problems[0].where;
+    render();
+    return;
+  }
 
   const config = normalizeConfig(draft);
   /** @type {{ config: Config, activeId?: string }} */
   const update = { config };
-  // The active profile was deleted: hand the proxy settings back.
-  if (!findProfile(config, activeId)) update.activeId = 'system';
+  // The proxy that was in use for everything was deleted: hand the proxy
+  // settings back to the browser.
+  if (!findProfile(config, activeId)) {
+    activeId = SYSTEM_PROFILE.id;
+    update.activeId = activeId;
+  }
   draft = config;
   savedJson = JSON.stringify(config);
   dirty = false;
   stale = false;
+  showEmpty = false;
   await chrome.storage.local.set(update);
   render();
 }
@@ -119,16 +139,36 @@ function showMessage(message) {
 }
 
 /**
+ * The popup leaves a note in session storage about what it wants shown.
+ */
+async function takeIntent() {
+  const { intent } = await chrome.storage.session.get('intent');
+  if (typeof intent !== 'string') return;
+  await chrome.storage.session.set({ intent: null });
+  if (intent === 'new-proxy') {
+    addProfile('fixed');
+  } else if (intent === 'rules') {
+    selected = AUTO_PROFILE.id;
+    render();
+  }
+}
+
+/**
  * @param {{ [key: string]: chrome.storage.StorageChange }} changes
  * @param {string} area
  */
 function onStorageChanged(changes, area) {
+  if (area === 'session') {
+    if (typeof changes.intent?.newValue === 'string') void takeIntent();
+    return;
+  }
   if (area !== 'local') return;
   if (changes.activeId) {
     // Re-read rather than trust the event payload: loadAll() normalises.
     void loadAll().then((all) => {
       activeId = all.activeId;
-      renderSidebar();
+      renderNav();
+      if (!dirty) renderEditor();
     });
   }
   if (changes.config) {
@@ -146,7 +186,7 @@ function onStorageChanged(changes, area) {
 // ---------------------------------------------------------------- rendering
 
 function render() {
-  renderSidebar();
+  renderNav();
   renderEditor();
   renderBars();
 }
@@ -156,105 +196,262 @@ function renderBars() {
   $('#notice').hidden = !stale;
 }
 
-function renderSidebar() {
-  const items = draft.profiles.map((profile) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'profile' + (profile.id === selectedId ? ' selected' : ''),
-        dataset: { id: profile.id },
-        onclick: () => {
-          selectedId = profile.id;
-          renderSidebar();
-          renderEditor();
-        },
-      },
-      h('span', { class: 'dot', style: { background: profile.color } }),
-      h('span', { class: 'profile-name' }, profile.name || 'Unnamed'),
-      profile.id === activeId && h('span', { class: 'tag active' }, 'active'),
-      h('span', { class: 'profile-type' }, TYPE_LABELS[profile.type]),
-    ),
-  );
-  $('#profile-list').replaceChildren(...items);
+/**
+ * A dot in the colour of a mode; hollow for Direct.
+ *
+ * @param {Profile} profile
+ */
+function dotFor(profile) {
+  const dot = h('span', { class: 'dot' });
+  paintDot(dot, profile);
+  return dot;
 }
 
 /**
- * @param {UserProfile} profile
- * @returns {Children[]}
+ * @param {HTMLElement} dot
+ * @param {Profile} profile
  */
-function editorFor(profile) {
-  switch (profile.type) {
-    case 'fixed':
-      return fixedEditor(profile);
-    case 'pac':
-      return pacEditor(profile);
-    case 'switch':
-      return switchEditor(profile);
-  }
+function paintDot(dot, profile) {
+  const hollow = profile.type === 'direct';
+  dot.className = hollow ? 'dot hollow' : 'dot';
+  dot.style.background = hollow ? '' : profile.color;
+}
+
+/**
+ * @param {string} id  What clicking it shows.
+ * @param {HTMLElement} dot
+ * @param {string} name
+ * @param {string} detail
+ */
+function navItem(id, dot, name, detail) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'nav-item' + (id === selected ? ' selected' : ''),
+      dataset: { id },
+      onclick: () => {
+        selected = id;
+        renderNav();
+        renderEditor();
+      },
+    },
+    dot,
+    h(
+      'span',
+      { class: 'text' },
+      h('span', { class: 'name' }, name),
+      h('span', { class: 'detail' }, detail),
+    ),
+    id === activeId && h('span', { class: 'tag in-use' }, 'in use'),
+  );
+}
+
+/**
+ * @param {string} label
+ * @param {string} [id]  Id of the "Add" button, when the group has one.
+ * @param {() => void} [onAdd]
+ */
+function navHead(label, id, onAdd) {
+  return h(
+    'div',
+    { class: 'nav-head' },
+    h('span', { class: 'label' }, label),
+    onAdd && h('button', { type: 'button', id, onclick: onAdd }, 'Add'),
+  );
+}
+
+function renderNav() {
+  /** @param {UserProfile} profile */
+  const item = (profile) =>
+    navItem(
+      profile.id,
+      dotFor(profile),
+      profile.name || 'Unnamed',
+      describeProfile(profile, draft),
+    );
+  const proxies = draft.profiles.filter((profile) => profile.type === 'fixed');
+  const scripts = draft.profiles.filter((profile) => profile.type === 'pac');
+  const parts = [
+    !draft.profiles.length &&
+      navItem(START, h('span', { class: 'dot hollow' }), 'First steps', 'Three things to do'),
+    navHead('Auto mode'),
+    navItem(
+      AUTO_PROFILE.id,
+      dotFor(AUTO_PROFILE),
+      'Rules by site',
+      describeProfile(AUTO_PROFILE, draft),
+    ),
+    navHead('Proxies', 'add-proxy', () => addProfile('fixed')),
+    proxies.length ? proxies.map(item) : h('p', { class: 'nav-empty' }, 'None yet.'),
+    navHead('PAC scripts', 'add-script', () => addProfile('pac')),
+    scripts.length
+      ? scripts.map(item)
+      : h('p', { class: 'nav-empty' }, 'None. Most people need none.'),
+  ];
+  $('#nav').replaceChildren(...flatten(parts));
+
+  const mode = findProfile(draft, activeId) ?? SYSTEM_PROFILE;
+  $('#mode-now').replaceChildren(
+    h('span', { class: 'label' }, 'Mode'),
+    dotFor(mode),
+    h('span', { class: 'name' }, mode.name),
+  );
 }
 
 function renderEditor() {
   afterTouch = [];
-  const root = $('#editor');
-  const profile = draft.profiles.find((item) => item.id === selectedId);
-  if (!profile) {
-    root.replaceChildren(
-      h(
-        'div',
-        { class: 'empty' },
-        h('p', null, 'No profiles yet.'),
-        h('p', null, 'Create a proxy server profile, then pick it from the toolbar button.'),
-      ),
-    );
-    return;
-  }
+  const profile = draft.profiles.find((item) => item.id === selected);
+  /** @type {Children[]} */
+  let parts;
+  if (profile?.type === 'fixed') parts = proxyEditor(profile);
+  else if (profile?.type === 'pac') parts = scriptEditor(profile);
+  else if (selected === START) parts = startPage();
+  else parts = rulesEditor();
+  $('#editor').replaceChildren(...flatten(parts));
+}
 
-  root.replaceChildren(
-    h(
-      'div',
-      { class: 'editor-head' },
-      h('input', {
-        type: 'color',
-        class: 'color',
-        value: profile.color,
-        title: 'Profile colour',
-        oninput: (event) => {
-          profile.color = event.currentTarget.value;
-          touch();
-        },
-      }),
-      h('input', {
-        type: 'text',
-        class: 'name',
-        value: profile.name,
-        maxLength: 60,
-        placeholder: 'Profile name',
-        'aria-label': 'Profile name',
-        oninput: (event) => {
-          profile.name = event.currentTarget.value;
-          touch();
-        },
-      }),
-      h('span', { class: 'tag' }, TYPE_LABELS[profile.type]),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'danger',
-          id: 'delete-profile',
-          onclick: () => {
-            void removeProfile(profile);
-          },
-        },
-        'Delete',
-      ),
-    ),
-    ...flatten(editorFor(profile)),
+/**
+ * The button that puts a mode in force without going through the toolbar.
+ *
+ * @param {string} id
+ * @param {string} label
+ */
+function useButton(id, label) {
+  if (id === activeId) return h('span', { class: 'tag in-use', id: 'use-mode' }, 'In use');
+  return h(
+    'button',
+    {
+      type: 'button',
+      id: 'use-mode',
+      class: 'primary',
+      onclick: async () => {
+        // Something that is not saved yet cannot be in use.
+        if (dirty) await save();
+        if (dirty) return;
+        activeId = id;
+        await chrome.storage.local.set({ activeId: id });
+        render();
+      },
+    },
+    label,
   );
 }
 
-// ---------------------------------------------------------- proxy server editor
+// ---------------------------------------------------------------- first steps
+
+/** @returns {Children[]} */
+function startPage() {
+  return [
+    h('div', { class: 'editor-head' }, h('h2', null, 'First steps')),
+    h(
+      'p',
+      { class: 'lead' },
+      'LibreProxy decides which proxy your browser uses, if any. Until you choose a mode from ',
+      'its toolbar button, nothing about your connection changes.',
+    ),
+    h(
+      'ol',
+      { class: 'steps' },
+      h(
+        'li',
+        null,
+        h('strong', null, 'Add a proxy'),
+        'Its protocol, host and port. You can add as many as you need.',
+        h('br'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'primary',
+            id: 'start-add',
+            onclick: () => addProfile('fixed'),
+          },
+          'Add a proxy',
+        ),
+      ),
+      h(
+        'li',
+        null,
+        h('strong', null, 'Use it for everything'),
+        'Click the LibreProxy button in the toolbar and pick the proxy. Pick Direct to stop.',
+      ),
+      h(
+        'li',
+        null,
+        h('strong', null, 'Or only for the sites you choose'),
+        'Pick Auto instead. From then on the same button shows the site you are on and lets ',
+        'you send it through a proxy with one click. The full list is under "Rules by site".',
+      ),
+    ),
+  ];
+}
+
+// ------------------------------------------------------------- shared pieces
+
+/**
+ * Colour, name and the two buttons at the top of a proxy or a script.
+ *
+ * @param {UserProfile} profile
+ */
+function profileHead(profile) {
+  return h(
+    'div',
+    { class: 'editor-head' },
+    h('input', {
+      type: 'color',
+      class: 'color',
+      value: profile.color,
+      title: 'Colour',
+      oninput: (event) => {
+        profile.color = event.currentTarget.value;
+        touch();
+      },
+    }),
+    h('input', {
+      type: 'text',
+      class: 'name',
+      value: profile.name,
+      maxLength: 60,
+      placeholder: 'Name',
+      'aria-label': 'Name',
+      oninput: (event) => {
+        profile.name = event.currentTarget.value;
+        touch();
+      },
+    }),
+    useButton(profile.id, 'Use for everything'),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'danger',
+        id: 'delete-profile',
+        onclick: () => void removeProfile(profile),
+      },
+      'Delete',
+    ),
+  );
+}
+
+/**
+ * @param {string} value
+ * @param {string} label
+ * @param {(id: string) => void} onChange
+ */
+function targetSelect(value, label, onChange) {
+  return h(
+    'select',
+    {
+      value,
+      'aria-label': label,
+      onchange: (event) => onChange(event.currentTarget.value),
+    },
+    ruleTargets(draft).map((profile) => h('option', { value: profile.id }, profile.name)),
+  );
+}
+
+// ---------------------------------------------------------------- proxy editor
 
 /**
  * The cells of one row of the servers grid.
@@ -262,13 +459,13 @@ function renderEditor() {
  * @param {string} label
  * @param {Server | null} server  Null for an override that is not set.
  * @param {((scheme: Scheme | null) => void) | null} onOverride  Null for the
- *   default server, which cannot be switched off.
+ *   main server, which cannot be switched off and needs no title.
  * @returns {Children[]}
  */
 function serverCells(label, server, onOverride) {
-  const title = h('div', null, label);
+  const title = onOverride && h('div', null, label);
   const choices = [
-    onOverride && h('option', { value: '' }, 'Same as default'),
+    onOverride && h('option', { value: '' }, 'Same server'),
     SCHEMES.map((value) => h('option', { value }, SCHEME_LABELS[value])),
   ];
   /** @param {string} value */
@@ -284,7 +481,7 @@ function serverCells(label, server, onOverride) {
       },
       choices,
     );
-    return [title, picker, h('div', { class: 'same' }, 'Uses the default server.')];
+    return [title, picker, h('div', { class: 'same' }, 'Uses the server above.')];
   }
 
   const port = h('input', {
@@ -297,28 +494,6 @@ function serverCells(label, server, onOverride) {
       const value = event.currentTarget.value.trim();
       // NaN fails validation, which is what a half-typed port should do.
       server.port = /^\d+$/.test(value) ? Number(value) : NaN;
-      touch();
-    },
-  });
-  const host = h('input', {
-    type: 'text',
-    class: 'code',
-    value: server.host,
-    placeholder: 'proxy.example.com',
-    spellcheck: false,
-    'aria-label': `${label}: host`,
-    oninput: (event) => {
-      server.host = event.currentTarget.value;
-      touch();
-    },
-    onchange: (event) => {
-      // Accept a pasted "host:port".
-      const pasted = /^([^:\s]+):(\d{1,5})$/.exec(event.currentTarget.value.trim());
-      if (!pasted) return;
-      server.host = pasted[1];
-      server.port = Number(pasted[2]);
-      host.value = server.host;
-      port.value = String(server.port);
       touch();
     },
   });
@@ -344,6 +519,33 @@ function serverCells(label, server, onOverride) {
     },
     choices,
   );
+  const host = h('input', {
+    type: 'text',
+    class: 'code',
+    value: server.host,
+    placeholder: 'proxy.example.com',
+    spellcheck: false,
+    'aria-label': `${label}: host`,
+    oninput: (event) => {
+      server.host = event.currentTarget.value;
+      touch();
+    },
+    onchange: (event) => {
+      // Accept a pasted "host:port" or "socks5://host:port".
+      const pasted = parseServerText(event.currentTarget.value);
+      if (!pasted) return;
+      if (pasted.scheme) {
+        if (pasted.port === null) server.port = DEFAULT_PORTS[pasted.scheme];
+        server.scheme = pasted.scheme;
+        scheme.value = pasted.scheme;
+      }
+      if (pasted.port !== null) server.port = pasted.port;
+      server.host = pasted.host;
+      host.value = server.host;
+      port.value = String(server.port);
+      touch();
+    },
+  });
 
   return [title, scheme, host, port];
 }
@@ -352,7 +554,7 @@ function serverCells(label, server, onOverride) {
  * @param {FixedProfile} profile
  * @returns {Children[]}
  */
-function fixedEditor(profile) {
+function proxyEditor(profile) {
   /**
    * @param {'http' | 'https'} key
    * @returns {(scheme: Scheme | null) => void}
@@ -362,29 +564,64 @@ function fixedEditor(profile) {
     touch();
     renderEditor();
   };
+  const uses =
+    draft.rules.filter((rule) => rule.target === profile.id).length +
+    (draft.defaultTarget === profile.id ? 1 : 0);
+  const usedBy = uses
+    ? `${uses} Auto ${uses === 1 ? 'rule sends' : 'rules send'} sites through this proxy.`
+    : 'No Auto rule sends sites through this proxy yet.';
+
   return [
-    h('h2', null, 'Servers'),
+    profileHead(profile),
     h(
       'div',
-      { class: 'servers' },
-      ['', 'Protocol', 'Host', 'Port'].map((label) => h('div', { class: 'head' }, label)),
-      serverCells('Default', profile.proxy, null),
-      serverCells('http:// sites', profile.overrides.http, override('http')),
-      serverCells('https:// sites', profile.overrides.https, override('https')),
+      { class: 'panel' },
+      h('span', { class: 'label' }, 'Server'),
+      h(
+        'div',
+        { class: 'servers main' },
+        ['Protocol', 'Host', 'Port'].map((label) => h('div', { class: 'head' }, label)),
+        serverCells('Server', profile.proxy, null),
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        'You can paste host:port, or an address such as socks5://127.0.0.1:1080, into Host.',
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        'LibreProxy saves no proxy login. If an HTTP or HTTPS proxy asks for one, the browser ',
+        'asks you with its own prompt. SOCKS proxies must work without a login.',
+      ),
     ),
     h(
       'p',
-      { class: 'hint' },
-      'LibreProxy does not save proxy usernames or passwords. If an HTTP or HTTPS proxy asks for ' +
-        'a login, the browser asks you with its own prompt. SOCKS proxies must work without one.',
+      { class: 'used-by', id: 'used-by' },
+      usedBy,
+      ' ',
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'link',
+          onclick: () => {
+            selected = AUTO_PROFILE.id;
+            renderNav();
+            renderEditor();
+          },
+        },
+        'See the rules',
+      ),
     ),
-    h('h2', null, 'Bypass list'),
+    h('h2', null, 'Sites that skip this proxy'),
     h('textarea', {
       id: 'bypass',
       class: 'code',
-      rows: 7,
+      rows: 5,
       spellcheck: false,
       value: profile.bypass.join('\n'),
+      'aria-label': 'Sites that skip this proxy',
       oninput: (event) => {
         profile.bypass = normalizeLines(event.currentTarget.value);
         touch();
@@ -393,26 +630,38 @@ function fixedEditor(profile) {
     h(
       'p',
       { class: 'hint' },
-      'One entry per line; these hosts are reached without the proxy. Examples: *.example.com, ' +
-        '192.168.0.0/16, intranet.example.com:8443, <local> (names without a dot).',
+      'One per line; these are reached without the proxy. Examples: *.example.com, ',
+      '192.168.0.0/16, intranet.example.com:8443, <local> (names without a dot).',
+    ),
+    h(
+      'details',
+      { id: 'overrides', open: Boolean(profile.overrides.http || profile.overrides.https) },
+      h('summary', null, 'A different server for http:// or https:// sites'),
+      h(
+        'div',
+        { class: 'servers' },
+        serverCells('http:// sites', profile.overrides.http, override('http')),
+        serverCells('https:// sites', profile.overrides.https, override('https')),
+      ),
     ),
   ];
 }
 
-// ----------------------------------------------------------------- PAC editor
+// --------------------------------------------------------------- script editor
 
 /**
  * @param {PacProfile} profile
  * @returns {Children[]}
  */
-function pacEditor(profile) {
+function scriptEditor(profile) {
   return [
+    profileHead(profile),
     h('h2', null, 'Script'),
     h(
       'p',
       { class: 'hint' },
-      'Paste the script here. LibreProxy never downloads one: to use a script published at an ' +
-        'address, open that address, copy the text and paste it, and do so again when it changes.',
+      'Paste the script here. LibreProxy never downloads one: to use a script published at an ',
+      'address, open that address, copy the text and paste it, and do so again when it changes.',
     ),
     h('textarea', {
       id: 'pac-script',
@@ -430,52 +679,34 @@ function pacEditor(profile) {
     h(
       'p',
       { class: 'hint' },
-      'A PAC script is a program. While this profile is in use, on its own or as the target of ' +
-        'an auto switch rule, the script chooses the proxy for your requests and sees the ' +
-        'address of each one. Only use scripts from a source you trust.',
+      'A PAC script is a program. While it is in use, for everything or as the target of an ',
+      'Auto rule, it chooses the proxy for your requests and sees the address of each one. ',
+      'Only use scripts from a source you trust.',
     ),
   ];
 }
 
-// --------------------------------------------------------- auto switch editor
+// ---------------------------------------------------------------- rules editor
 
 /**
- * @param {string} value
- * @param {string} label
- * @param {(id: string) => void} onChange
- */
-function targetSelect(value, label, onChange) {
-  return h(
-    'select',
-    {
-      value,
-      'aria-label': label,
-      onchange: (event) => onChange(event.currentTarget.value),
-    },
-    allProfiles(draft)
-      .filter(isSwitchTarget)
-      .map((profile) => h('option', { value: profile.id }, profile.name || 'Unnamed')),
-  );
-}
-
-/**
- * The cells of one row of the rules grid.
+ * One rule. Registers its row in `rows` so that the editor can mark it.
  *
- * @param {SwitchProfile} profile
  * @param {Rule} rule
  * @param {number} index
- * @returns {Children[]}
+ * @param {Map<string, { row: HTMLElement, problem: HTMLElement }>} rows
  */
-function ruleCells(profile, rule, index) {
+function ruleRow(rule, index, rows) {
   /** @param {number} delta */
   const move = (delta) => () => {
     const to = index + delta;
-    if (to < 0 || to >= profile.rules.length) return;
-    profile.rules.splice(index, 1);
-    profile.rules.splice(to, 0, rule);
+    if (to < 0 || to >= draft.rules.length) return;
+    draft.rules.splice(index, 1);
+    draft.rules.splice(to, 0, rule);
     touch();
     renderEditor();
   };
+  const problem = h('div', { class: 'problem' });
+  const dot = dotFor(findProfile(draft, rule.target) ?? DIRECT_PROFILE);
   const pattern = h('input', {
     type: 'text',
     class: 'code',
@@ -487,8 +718,18 @@ function ruleCells(profile, rule, index) {
       rule.pattern = event.currentTarget.value;
       touch();
     },
+    onchange: () => {
+      // Someone pasted an address where a site goes: keep the site.
+      const site = rule.kind === 'host' ? cleanSite(rule.pattern) : '';
+      if (!site || site === rule.pattern) return;
+      rule.pattern = site;
+      pattern.value = site;
+      touch();
+    },
   });
-  return [
+  const row = h(
+    'div',
+    { class: 'rule' + (rule.enabled ? '' : ' off'), dataset: { id: rule.id } },
     h('input', {
       type: 'checkbox',
       checked: rule.enabled,
@@ -496,6 +737,7 @@ function ruleCells(profile, rule, index) {
       'aria-label': `Rule ${index + 1}: enabled`,
       onchange: (event) => {
         rule.enabled = event.currentTarget.checked;
+        row.classList.toggle('off', !rule.enabled);
         touch();
       },
     }),
@@ -514,8 +756,11 @@ function ruleCells(profile, rule, index) {
       RULE_KINDS.map((kind) => h('option', { value: kind }, KIND_LABELS[kind])),
     ),
     pattern,
-    targetSelect(rule.target, `Rule ${index + 1}: profile`, (value) => {
+    h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'),
+    dot,
+    targetSelect(rule.target, `Rule ${index + 1}: goes through`, (value) => {
       rule.target = value;
+      paintDot(dot, findProfile(draft, value) ?? DIRECT_PROFILE);
       touch();
     }),
     h(
@@ -538,7 +783,7 @@ function ruleCells(profile, rule, index) {
           type: 'button',
           class: 'icon',
           title: 'Move down',
-          disabled: index === profile.rules.length - 1,
+          disabled: index === draft.rules.length - 1,
           onclick: move(1),
         },
         '↓',
@@ -550,7 +795,7 @@ function ruleCells(profile, rule, index) {
           class: 'icon danger',
           title: 'Remove rule',
           onclick: () => {
-            profile.rules.splice(index, 1);
+            draft.rules.splice(index, 1);
             touch();
             renderEditor();
           },
@@ -558,56 +803,178 @@ function ruleCells(profile, rule, index) {
         '✕',
       ),
     ),
-  ];
+    problem,
+  );
+  rows.set(rule.id, { row, problem });
+  return row;
 }
 
 /**
- * @param {SwitchProfile} profile
- * @returns {Children[]}
+ * The panel that adds one rule per line of pasted sites.
  */
-function switchEditor(profile) {
+function bulkPanel() {
+  const first = draft.profiles[0]?.id ?? DIRECT_PROFILE.id;
+  let target = first;
+  const status = h('p', { class: 'hint', id: 'bulk-status', role: 'status' });
+  const sites = h('textarea', {
+    id: 'bulk-sites',
+    class: 'code',
+    rows: 6,
+    spellcheck: false,
+    placeholder: 'example.com\nintranet.example.org',
+    'aria-label': 'Sites, one per line',
+  });
+  return h(
+    'div',
+    { class: 'panel', id: 'bulk', hidden: true },
+    sites,
+    h(
+      'div',
+      { class: 'side' },
+      h('span', { class: 'label' }, 'Send them through'),
+      targetSelect(first, 'Where the new rules go', (value) => {
+        target = value;
+      }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'primary',
+          id: 'bulk-add',
+          onclick: () => {
+            // "*.example.com" and "example.com" are the same rule.
+            /** @param {string} pattern */
+            const bare = (pattern) => cleanSite(pattern).replace(/^\*\./, '');
+            const have = new Set(
+              draft.rules.filter((rule) => rule.kind === 'host').map((rule) => bare(rule.pattern)),
+            );
+            let added = 0;
+            for (const line of sites.value.split(/[\s,;]+/)) {
+              const site = bare(line);
+              if (!site || have.has(site)) continue;
+              have.add(site);
+              draft.rules.push({ ...createRule(target), pattern: site });
+              added += 1;
+            }
+            if (!added) {
+              status.textContent = 'Nothing new in there: no site, or sites that have a rule.';
+              return;
+            }
+            touch();
+            renderEditor();
+          },
+        },
+        'Add rules',
+      ),
+      status,
+    ),
+  );
+}
+
+/** @returns {Children[]} */
+function rulesEditor() {
+  const targets = ruleTargetIds(draft);
+  /** @type {Map<string, { row: HTMLElement, problem: HTMLElement }>} */
+  const rows = new Map();
   const result = h('span', { class: 'test-result', id: 'test-result' });
   const probe = h('input', {
-    type: 'url',
+    type: 'text',
     id: 'test-url',
     class: 'code',
-    placeholder: 'https://www.example.com/',
+    placeholder: 'www.example.com, or a whole address',
     spellcheck: false,
-    'aria-label': 'URL to test',
-    oninput: runTest,
+    'aria-label': 'Address to check',
+    oninput: refresh,
   });
-  function runTest() {
+
+  /** Marks the rules that cannot be saved and the one the address above hits. */
+  function refresh() {
+    for (const rule of draft.rules) {
+      const found = rows.get(rule.id);
+      if (!found) continue;
+      const reason = showEmpty || rule.pattern.trim() ? ruleProblem(rule, targets) : '';
+      found.row.classList.toggle('has-problem', Boolean(reason));
+      found.row.classList.remove('hit');
+      found.problem.textContent = reason && reason.charAt(0).toUpperCase() + reason.slice(1);
+    }
     const value = probe.value.trim();
     if (!value) {
-      result.textContent = '';
+      result.replaceChildren();
       return;
     }
-    const hit = resolveSwitch(profile, value);
+    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+    const hit = resolveAuto(draft, address);
     if (!hit) {
-      result.textContent = 'Enter a full URL, starting with http:// or https://.';
+      result.replaceChildren('That is not an address.');
       return;
     }
-    const name = findProfile(draft, hit.target)?.name ?? 'Direct';
-    result.textContent =
-      hit.index < 0 ? `No rule matches: ${name} (default)` : `Rule ${hit.index + 1}: ${name}`;
+    const to = findProfile(draft, hit.target) ?? DIRECT_PROFILE;
+    const rule = hit.index >= 0 ? draft.rules[hit.index] : null;
+    if (rule) rows.get(rule.id)?.row.classList.add('hit');
+    const why = rule ? `rule ${hit.index + 1}` : 'no rule matches';
+    result.replaceChildren(dotFor(to), to.name, h('span', { class: 'why' }, why));
   }
-  afterTouch.push(runTest);
+  afterTouch.push(refresh);
 
-  return [
-    h('h2', null, 'Rules'),
+  const restDot = dotFor(findProfile(draft, draft.defaultTarget) ?? DIRECT_PROFILE);
+  const bulk = bulkPanel();
+  const parts = [
+    h(
+      'div',
+      { class: 'editor-head' },
+      h('h2', null, 'Rules by site'),
+      useButton(AUTO_PROFILE.id, 'Use Auto mode'),
+    ),
     h(
       'p',
-      { class: 'hint' },
-      'Rules are checked from top to bottom; the first one that matches decides.',
+      { class: 'lead' },
+      'In Auto mode every request is checked against these rules from the top, and the first ',
+      'one that matches decides where it goes. You can also add a rule from the toolbar ',
+      'button while you are on the site.',
+    ),
+    !draft.profiles.length &&
+      h(
+        'div',
+        { class: 'notice', id: 'no-proxy' },
+        h('p', null, 'There is no proxy to send sites through yet. Add one under "Proxies".'),
+      ),
+    h(
+      'div',
+      { class: 'panel' },
+      h('span', { class: 'label' }, 'Check an address'),
+      h('div', { class: 'tester' }, probe, result),
     ),
     h(
       'div',
-      { class: 'rules', id: 'rules' },
-      profile.rules.length > 0 &&
-        ['', 'Type', 'Pattern', 'Use profile', ''].map((label) =>
-          h('div', { class: 'head' }, label),
+      { id: 'rules' },
+      h(
+        'div',
+        { class: 'rule head' },
+        ['', 'Type', 'Site or pattern', '', '', 'Goes through', ''].map((label) =>
+          h('span', null, label),
         ),
-      profile.rules.map((rule, index) => ruleCells(profile, rule, index)),
+      ),
+      draft.rules.map((rule, index) => ruleRow(rule, index, rows)),
+      !draft.rules.length &&
+        h(
+          'p',
+          { class: 'callout', id: 'no-rules' },
+          'No rules yet. Add one here, or from the toolbar button while you are on a site.',
+        ),
+      h(
+        'div',
+        { class: 'rule rest' },
+        h('span'),
+        h('span', { class: 'what' }, 'Every other site'),
+        h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'),
+        restDot,
+        targetSelect(draft.defaultTarget, 'Every other site goes through', (value) => {
+          draft.defaultTarget = value;
+          paintDot(restDot, findProfile(draft, value) ?? DIRECT_PROFILE);
+          touch();
+        }),
+        h('span'),
+      ),
     ),
     h(
       'div',
@@ -618,7 +985,7 @@ function switchEditor(profile) {
           type: 'button',
           id: 'add-rule',
           onclick: () => {
-            profile.rules.push(createRule(profile.defaultTarget));
+            draft.rules.push(createRule(draft.profiles[0]?.id ?? DIRECT_PROFILE.id));
             touch();
             renderEditor();
             const inputs = $('#rules').querySelectorAll('input[type="text"]');
@@ -627,27 +994,46 @@ function switchEditor(profile) {
         },
         'Add rule',
       ),
+      h(
+        'button',
+        {
+          type: 'button',
+          id: 'add-several',
+          onclick: () => {
+            bulk.hidden = !bulk.hidden;
+            if (!bulk.hidden) bulk.querySelector('textarea')?.focus();
+          },
+        },
+        'Add several sites',
+      ),
     ),
+    bulk,
     h(
-      'p',
-      { class: 'hint' },
-      'Host wildcard: *.example.com also matches example.com. URL wildcard and URL regex see ' +
-        'the whole address for http:// pages, but only https://host/ for secure pages, because ' +
-        'the browser hides the path.',
+      'details',
+      null,
+      h('summary', null, 'How patterns work'),
+      h(
+        'p',
+        { class: 'hint' },
+        'Site: example.com covers example.com and everything under it, such as ',
+        'www.example.com. A * stands for any text: 192.168.*, *-test.example.com.',
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        'URL wildcard: the whole address with * and ?, such as http://example.com/api/*. ',
+        'URL regex: a regular expression tested against the address.',
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        'For https:// pages the browser shows proxy rules the host only, never the path, so a ',
+        'pattern that depends on the path only works for http:// pages.',
+      ),
     ),
-    h('h2', null, 'Everything else'),
-    h(
-      'div',
-      { class: 'inline' },
-      h('span', null, 'Sites that match no rule use'),
-      targetSelect(profile.defaultTarget, 'Default profile', (value) => {
-        profile.defaultTarget = value;
-        touch();
-      }),
-    ),
-    h('h2', null, 'Try a URL'),
-    h('div', { class: 'inline' }, probe, result),
   ];
+  refresh();
+  return parts;
 }
 
 // ------------------------------------------------------------ profile actions
@@ -680,42 +1066,33 @@ function uniqueName(base) {
   }
 }
 
-/**
- * @param {UserProfileType} type
- * @param {string} name
- */
-function addProfile(type, name) {
+/** @param {UserProfileType} type */
+function addProfile(type) {
   const profile = createProfile(
     type,
-    name || uniqueName(TYPE_LABELS[type]),
+    uniqueName(type === 'fixed' ? 'Proxy' : 'Script'),
     COLORS[draft.profiles.length % COLORS.length],
   );
   draft.profiles.push(profile);
-  selectedId = profile.id;
+  selected = profile.id;
   dirty = true;
   render();
+  // Straight to the first thing to fill in.
+  const first = type === 'fixed' ? "[aria-label='Server: host']" : '#pac-script';
+  /** @type {HTMLElement | null} */ ($('#editor').querySelector(first))?.focus();
 }
 
 /** @param {UserProfile} profile */
 async function removeProfile(profile) {
-  /** @type {SwitchProfile[]} */
-  const users = [];
-  for (const item of draft.profiles) {
-    if (item.type !== 'switch') continue;
-    const uses =
-      item.defaultTarget === profile.id || item.rules.some((rule) => rule.target === profile.id);
-    if (uses) users.push(item);
-  }
-  const names = users.map((item) => `"${item.name}"`).join(', ');
-  const consequence = users.length ? ` Rules in ${names} that use it will change to Direct.` : '';
+  const used =
+    draft.defaultTarget === profile.id || draft.rules.some((rule) => rule.target === profile.id);
+  const consequence = used ? ' The Auto rules that use it will go Direct.' : '';
   if (!(await confirmDialog(`Delete "${profile.name}"?${consequence}`, 'Delete'))) return;
 
   draft.profiles = draft.profiles.filter((item) => item !== profile);
-  for (const item of users) {
-    for (const rule of item.rules) if (rule.target === profile.id) rule.target = 'direct';
-    if (item.defaultTarget === profile.id) item.defaultTarget = 'direct';
-  }
-  selectedId = draft.profiles[0]?.id ?? null;
+  for (const rule of draft.rules) if (rule.target === profile.id) rule.target = DIRECT_PROFILE.id;
+  if (draft.defaultTarget === profile.id) draft.defaultTarget = DIRECT_PROFILE.id;
+  selected = AUTO_PROFILE.id;
   dirty = true;
   render();
 }
@@ -762,6 +1139,14 @@ function readBackup(contents) {
   return config;
 }
 
+/**
+ * @param {Config} config
+ * @returns {string}  "2 proxies or scripts and 5 rules"
+ */
+function sizeOf(config) {
+  return `${config.profiles.length} proxies or scripts and ${config.rules.length} rules`;
+}
+
 /** @param {File} file */
 async function importBackup(file) {
   let config;
@@ -773,13 +1158,13 @@ async function importBackup(file) {
   }
   showMessage('');
   const message =
-    `Replace your ${draft.profiles.length} profile(s) with the ${config.profiles.length} ` +
-    `profile(s) from "${file.name}"? This cannot be undone.`;
+    `Replace what you have (${sizeOf(draft)}) with what is in "${file.name}" ` +
+    `(${sizeOf(config)})? This cannot be undone.`;
   if (!(await confirmDialog(message, 'Replace'))) return;
-  // Keep the profile that is active now if the backup still has it, and fall
-  // back to "System proxy" otherwise: importing a file never changes where
-  // traffic goes behind the user's back.
-  const keep = findProfile(config, activeId) ? activeId : 'system';
+  // Keep the mode that is in force if the backup still has it, and fall back
+  // to "System" otherwise: importing a file never changes where traffic goes
+  // behind the user's back.
+  const keep = findProfile(config, activeId) ? activeId : SYSTEM_PROFILE.id;
   await chrome.storage.local.set({ config, activeId: keep });
   await reload();
 }
@@ -790,21 +1175,6 @@ function wire() {
   $('#save').addEventListener('click', () => void save());
   $('#discard').addEventListener('click', () => void reload());
   $('#reload').addEventListener('click', () => void reload());
-
-  const newDialog = /** @type {HTMLDialogElement} */ ($('#new-dialog'));
-  const newName = /** @type {HTMLInputElement} */ ($('#new-name'));
-  const newType = /** @type {HTMLSelectElement} */ ($('#new-type'));
-  $('#new-profile').addEventListener('click', () => {
-    newName.value = '';
-    newDialog.returnValue = '';
-    newDialog.showModal();
-    newName.focus();
-  });
-  newDialog.addEventListener('close', () => {
-    if (newDialog.returnValue !== 'ok') return;
-    const type = PROFILE_TYPES.find((value) => value === newType.value) ?? 'fixed';
-    addProfile(type, newName.value.trim());
-  });
 
   $('#export').addEventListener('click', async () => {
     const backup = await buildBackup();
@@ -819,6 +1189,12 @@ function wire() {
     if (file) await importBackup(file);
   });
 
+  addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      if (dirty) void save();
+    }
+  });
   // Leaving with unsaved edits asks first.
   addEventListener('beforeunload', (event) => {
     if (dirty) event.preventDefault();
@@ -827,4 +1203,4 @@ function wire() {
 }
 
 wire();
-void reload();
+void reload().then(takeIntent);

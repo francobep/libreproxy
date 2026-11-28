@@ -11,9 +11,10 @@
     <div class="layout">
       <aside class="sidebar">
         <h1>LibreProxy</h1>
-        <nav id="profile-list" aria-label="Profiles"></nav>
-        <button id="new-profile" type="button" class="primary">New profile</button>
+        <div id="mode-now" class="mode-now"></div>
+        <nav id="nav" aria-label="Sections"></nav>
         <div class="sidebar-foot">
+          <span class="label">Backup</span>
           <div class="button-row">
             <button id="export" type="button">Export</button>
             <button id="import" type="button">Import</button>
@@ -40,28 +41,6 @@
         <button id="save" type="button" class="primary">Save changes</button>
       </div>
     </div>
-
-    <dialog id="new-dialog">
-      <form method="dialog">
-        <h2>New profile</h2>
-        <label class="field">
-          <span>Name</span>
-          <input id="new-name" type="text" maxlength="60" autocomplete="off" />
-        </label>
-        <label class="field">
-          <span>Type</span>
-          <select id="new-type">
-            <option value="fixed">Proxy server: send traffic through one proxy</option>
-            <option value="switch">Auto switch: pick a profile per site with rules</option>
-            <option value="pac">PAC script: paste a script that picks the proxy</option>
-          </select>
-        </label>
-        <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
-          <button value="ok" class="primary">Create</button>
-        </div>
-      </form>
-    </dialog>
 
     <dialog id="confirm-dialog">
       <form method="dialog">

@@ -8,12 +8,14 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
+    <header class="bar">
+      <h1>LibreProxy</h1>
+      <button id="open-options" type="button" class="quiet">Options</button>
+    </header>
     <div id="warning" class="notice" hidden></div>
-    <div id="profiles" role="listbox" aria-label="Proxy profiles"></div>
-    <section id="site" hidden></section>
-    <footer>
-      <button id="open-options" type="button">Options</button>
-    </footer>
+    <div id="modes" role="radiogroup" aria-label="Mode"></div>
+    <div id="start" class="card" hidden></div>
+    <section id="site" class="card" aria-label="This site" hidden></section>
     <script type="module" src="popup.js"></script>
   </body>
 </html>
