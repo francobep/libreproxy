@@ -21,6 +21,7 @@ import argparse
 import json
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -239,23 +240,52 @@ def audit_javascript() -> None:
     check("modules are imported statically, from this folder only", not remote, remote)
 
 
+class PageScan(HTMLParser):
+    """Collects what a page loads and anything inline. Tag and attribute names arrive in lower case."""
+
+    URL_ATTRIBUTES = ("src", "href", "action", "formaction", "data", "poster", "srcset", "ping")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inline: list[str] = []
+        self.remote: list[str] = []
+        self._in_script = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "script":
+            self._in_script = True
+            src = attributes.get("src") or ""
+            if attributes.get("type") != "module" or not re.fullmatch(r"[\w./-]+\.js", src):
+                self.inline.append(f"<script> that is not a local module: {attributes}")
+        if tag in ("style", "iframe", "object", "embed", "base"):
+            self.inline.append(f"<{tag}> element")
+        for name, value in attrs:
+            if name == "style" or name.startswith("on"):
+                self.inline.append(f"{name} attribute on <{tag}>")
+            if name in self.URL_ATTRIBUTES and re.match(r"\s*(?:[a-z][a-z0-9+.-]*:|//)", value or "", re.IGNORECASE):
+                self.remote.append(f"<{tag} {name}={value!r}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_script = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script and data.strip():
+            self.inline.append("a script element with content")
+
+
 def audit_pages() -> None:
     print("\npages")
     inline, remote = [], []
     for path in source_files(".html"):
-        text = path.read_text(encoding="utf-8")
-        name = relative(path)
-        for script in re.findall(r"<script\b[^>]*>", text):
-            if 'type="module"' not in script or not re.search(r'src="[\w./-]+\.js"', script):
-                inline.append(f"{name}: {script}")
-        if re.search(r"<script\b[^>]*>(?!</script>)", text):
-            inline.append(f"{name}: a script element with content")
-        if re.search(r"<style\b|\sstyle=|\son[a-z]+=", text):
-            inline.append(f"{name}: inline style or event handler")
-        if re.search(r"""(src|href|action)=["'](?:[a-z][a-z0-9+.-]*:|//)""", text):
-            remote.append(name)
+        scan = PageScan()
+        scan.feed(path.read_text(encoding="utf-8"))
+        scan.close()
+        inline += [f"{relative(path)}: {found}" for found in scan.inline]
+        remote += [f"{relative(path)}: {found}" for found in scan.remote]
     for path in source_files(".css"):
-        if re.search(r"@import|url\(", path.read_text(encoding="utf-8")):
+        if re.search(r"@import|url\(", path.read_text(encoding="utf-8"), re.IGNORECASE):
             remote.append(relative(path))
     check("pages load scripts only as local modules, with nothing inline", not inline, inline)
     check("pages and stylesheets reference no outside resource", not remote, remote)
