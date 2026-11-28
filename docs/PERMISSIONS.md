@@ -20,18 +20,10 @@ Lets an extension set the browser's proxy configuration.
 
 Lets an extension keep data in the browser profile.
 
-- **Used for:** your profiles, the active profile, and downloaded PAC scripts
-  (`storage.local`); the last error to show in the popup (`storage.session`, cleared when the
-  browser closes).
+- **Used for:** your profiles and the active profile (`storage.local`); the last error to show
+  in the popup (`storage.session`, cleared when the browser closes).
 - **Not used:** `storage.sync`. Settings can hold proxy passwords, so they are never synced to an
   account. The linter and the audit reject any use of it.
-
-### `alarms`
-
-Lets an extension be woken up at a given time.
-
-- **Used for:** refreshing a downloaded PAC script on the schedule you chose for it. No alarm
-  exists unless a PAC profile has a URL and an update interval.
 
 ### `webRequest` and `webRequestAuthProvider`
 
@@ -50,32 +42,32 @@ Together they let an extension answer HTTP authentication challenges.
 - **Needed because:**
   1. the browser only delivers a proxy's login challenge to an extension that has access to the
      site being requested, and a proxy can challenge on any request;
-  2. a PAC script is downloaded from whatever address you enter;
-  3. the popup reads the address of the current tab to suggest a rule for it.
+  2. the popup reads the address of the current tab to suggest a rule for it.
 - **Not used for:** reading or changing pages. LibreProxy has no content scripts and does not ask
   for the `scripting`, `tabs`, `cookies`, `history` or `debugger` permissions, so it cannot inject
   code into a page or read its content.
+- **Not used for:** network requests. Access to a site would let an extension fetch from it;
+  LibreProxy's content security policy has no `connect-src`, so the browser refuses any connection
+  from its pages and its service worker.
 
 ## Every browser API call
 
 This is the complete list, grouped by where it is used. It is the `chrome_api` entry of the policy
 in [`tools/audit.py`](../tools/audit.py).
 
-| API                                                                | Where                   | Purpose                                                 |
-| ------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------- |
-| `proxy.settings.set`, `proxy.settings.clear`                       | service worker          | Apply the active profile, or hand control back          |
-| `proxy.settings.get`                                               | popup                   | Warn when something else controls the proxy             |
-| `proxy.onProxyError.addListener`                                   | service worker          | Record the last proxy error for the popup               |
-| `storage.local.get`, `storage.local.set`                           | all                     | Profiles, active profile, PAC downloads                 |
-| `storage.session.get`, `storage.session.set`                       | service worker, popup   | Last error, kept only until the browser closes          |
-| `storage.onChanged.addListener`                                    | service worker, options | React to a change made in another part of the extension |
-| `alarms.create`, `alarms.clear`, `alarms.getAll`, `alarms.onAlarm` | service worker          | Scheduled PAC refresh                                   |
-| `webRequest.onAuthRequired.addListener`                            | service worker          | Answer a proxy's login challenge                        |
-| `action.setIcon`, `action.setTitle`                                | service worker          | Toolbar icon in the active profile's colour             |
-| `tabs.query`                                                       | popup                   | Address of the current tab, to suggest a rule           |
-| `runtime.onInstalled`, `runtime.onStartup`                         | service worker          | Apply the stored profile when the browser starts        |
-| `runtime.sendMessage`, `runtime.onMessage`, `runtime.id`           | options, service worker | "Download now" for a PAC profile; own pages only        |
-| `runtime.openOptionsPage`                                          | popup                   | The "Options" button                                    |
+| API                                          | Where                   | Purpose                                                 |
+| -------------------------------------------- | ----------------------- | ------------------------------------------------------- |
+| `proxy.settings.set`, `proxy.settings.clear` | service worker          | Apply the active profile, or hand control back          |
+| `proxy.settings.get`                         | popup                   | Warn when something else controls the proxy             |
+| `proxy.onProxyError.addListener`             | service worker          | Record the last proxy error for the popup               |
+| `storage.local.get`, `storage.local.set`     | all                     | Profiles, active profile                                |
+| `storage.session.get`, `storage.session.set` | service worker, popup   | Last error, kept only until the browser closes          |
+| `storage.onChanged.addListener`              | service worker, options | React to a change made in another part of the extension |
+| `webRequest.onAuthRequired.addListener`      | service worker          | Answer a proxy's login challenge                        |
+| `action.setIcon`, `action.setTitle`          | service worker          | Toolbar icon in the active profile's colour             |
+| `tabs.query`                                 | popup                   | Address of the current tab, to suggest a rule           |
+| `runtime.onInstalled`, `runtime.onStartup`   | service worker          | Apply the stored profile when the browser starts        |
+| `runtime.openOptionsPage`                    | popup                   | The "Options" button                                    |
 
 ## What the manifest does not contain
 

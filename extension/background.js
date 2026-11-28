@@ -2,25 +2,21 @@
 // Copyright (C) 2026 The LibreProxy authors
 //
 // Service worker. It owns everything that has to happen without a page open:
-// applying the active profile, downloading PAC scripts, answering proxy
-// authentication challenges and painting the toolbar icon.
+// applying the active profile, answering proxy authentication challenges and
+// painting the toolbar icon.
 //
-// This file holds the extension's only network request (downloadPac) and the
-// only place where saved credentials leave storage (onAuthRequired).
+// The extension makes no network request of its own, here or anywhere else.
+// This file holds the only place where saved credentials leave storage
+// (onAuthRequired).
 
-import { MAX_PAC_CHARS, findProfile } from './lib/model.js';
+import { findProfile } from './lib/model.js';
 import { buildProxyConfig } from './lib/proxy.js';
 import { loadAll } from './lib/store.js';
 
 /**
  * @typedef {import('./lib/model.js').Profile} Profile
  * @typedef {import('./lib/model.js').Server} Server
- * @typedef {import('./lib/model.js').PacEntry} PacEntry
- * @typedef {import('./lib/model.js').PacCache} PacCache
  */
-
-const ALARM_PREFIX = 'pac:';
-const PAC_TIMEOUT_MS = 20_000;
 
 /**
  * @param {unknown} error
@@ -49,11 +45,11 @@ function serial(task) {
 // ---------------------------------------------------------------- applying
 
 async function applyProxy() {
-  const { config, active, pacCache } = await loadAll();
+  const { config, active } = await loadAll();
   /** @type {string | null} */
   let applyError = null;
   try {
-    const value = buildProxyConfig(active, config, pacCache);
+    const value = buildProxyConfig(active, config);
     if (value) await chrome.proxy.settings.set({ value, scope: 'regular' });
     else await chrome.proxy.settings.clear({ scope: 'regular' });
   } catch (error) {
@@ -98,105 +94,6 @@ async function paintAction(profile) {
   }
   await chrome.action.setIcon({ imageData });
   await chrome.action.setTitle({ title: `LibreProxy: ${profile.name}` });
-}
-
-// ------------------------------------------------------------- PAC downloads
-
-/**
- * Downloads a PAC script. Never throws: a failure is recorded in the entry.
- *
- * @param {string} url
- * @param {PacEntry | undefined} previous
- * @returns {Promise<PacEntry>}
- */
-async function downloadPac(url, previous) {
-  const kept = previous?.url === url ? previous : null;
-  const checkedAt = Date.now();
-  try {
-    // No cookies, no referrer, no cache: the request carries nothing about
-    // the user beyond the fact that it was made.
-    const response = await fetch(url, {
-      cache: 'no-store',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(PAC_TIMEOUT_MS),
-    });
-    if (!response.ok) throw new Error(`the server answered HTTP ${response.status}`);
-    const script = await response.text();
-    if (script.length > MAX_PAC_CHARS) throw new Error('the script is too large');
-    if (!script.includes('FindProxyForURL')) {
-      throw new Error('the response does not define FindProxyForURL');
-    }
-    return { url, script, fetchedAt: checkedAt, checkedAt, error: '' };
-  } catch (error) {
-    // Keep the last good copy for this URL: a flaky server should not turn
-    // the profile into a direct connection.
-    return {
-      url,
-      script: kept?.script ?? '',
-      fetchedAt: kept?.fetchedAt ?? 0,
-      checkedAt,
-      error: errorText(error),
-    };
-  }
-}
-
-/**
- * Lines up alarms and the download cache with the PAC profiles that exist.
- *
- * @param {boolean} retryFailed  Also retry URLs that have never downloaded
- *   successfully (used when the browser starts).
- */
-async function syncPac(retryFailed) {
-  const { config, pacCache } = await loadAll();
-  const remote = config.profiles.filter((profile) => profile.type === 'pac' && profile.url);
-
-  /** @type {Map<string, number>} */
-  const wanted = new Map();
-  for (const profile of remote) {
-    if (profile.type === 'pac' && profile.updateMinutes > 0) {
-      wanted.set(ALARM_PREFIX + profile.id, profile.updateMinutes);
-    }
-  }
-  for (const alarm of await chrome.alarms.getAll()) {
-    if (!alarm.name.startsWith(ALARM_PREFIX)) continue;
-    if (wanted.get(alarm.name) === alarm.periodInMinutes) wanted.delete(alarm.name);
-    else await chrome.alarms.clear(alarm.name);
-  }
-  for (const [name, minutes] of wanted) {
-    await chrome.alarms.create(name, { delayInMinutes: minutes, periodInMinutes: minutes });
-  }
-
-  /** @type {PacCache} */
-  const next = {};
-  let changed = false;
-  for (const profile of remote) {
-    if (profile.type !== 'pac') continue;
-    const entry = pacCache[profile.id];
-    const usable = entry?.url === profile.url && (entry.script || !retryFailed);
-    if (entry && usable) {
-      next[profile.id] = entry;
-    } else {
-      next[profile.id] = await downloadPac(profile.url, entry);
-      changed = true;
-    }
-  }
-  if (Object.keys(pacCache).some((id) => !(id in next))) changed = true;
-  // The storage change makes onChanged re-apply the proxy settings.
-  if (changed) await chrome.storage.local.set({ pacCache: next });
-}
-
-/**
- * @param {string} id
- * @returns {Promise<PacEntry | null>}  Null when there is no such PAC profile.
- */
-async function refreshPac(id) {
-  const { config, pacCache } = await loadAll();
-  const profile = config.profiles.find((item) => item.id === id);
-  if (profile?.type !== 'pac' || !profile.url) return null;
-  const entry = await downloadPac(profile.url, pacCache[id]);
-  await chrome.storage.local.set({ pacCache: { ...pacCache, [id]: entry } });
-  return entry;
 }
 
 // ------------------------------------------------------- proxy authentication
@@ -254,31 +151,15 @@ async function findCredentials(challenger) {
 
 chrome.runtime.onInstalled.addListener(() => {
   void serial(applyProxy);
-  void serial(() => syncPac(true));
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void serial(applyProxy);
-  void serial(() => syncPac(true));
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (changes.config || changes.activeId || changes.pacCache) void serial(applyProxy);
-  if (changes.config) void serial(() => syncPac(false));
-});
-
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (!alarm.name.startsWith(ALARM_PREFIX)) return;
-  void serial(() => refreshPac(alarm.name.slice(ALARM_PREFIX.length)));
-});
-
-// The options page asks for a download with {type: 'refresh-pac', id}.
-// Messages from anything but this extension's own pages are ignored.
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || message?.type !== 'refresh-pac') return undefined;
-  serial(() => refreshPac(String(message.id))).then(sendResponse, () => sendResponse(null));
-  return true; // the answer comes later
+  if (changes.config || changes.activeId) void serial(applyProxy);
 });
 
 chrome.webRequest.onAuthRequired.addListener(

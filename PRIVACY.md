@@ -8,26 +8,22 @@ shows no ads. This applies to every browser it runs in, including Google Chrome 
 Everything stays in the browser profile on your device (`chrome.storage.local`). Nothing is
 synced to an account.
 
-- The profiles you create: names, proxy hosts and ports, bypass lists, rules, PAC script
-  addresses and pasted PAC scripts.
+- The profiles you create: names, proxy hosts and ports, bypass lists, rules and pasted PAC
+  scripts.
 - Proxy usernames and passwords, if you enter them. They are stored unencrypted, because browsers
   give extensions no secret store.
-- The last downloaded copy of each PAC script.
 - Which profile is active.
 
 Removing the extension deletes all of it.
 
 ## What it sends
 
-- **PAC script downloads.** If a PAC profile has a URL, LibreProxy requests that URL: when you
-  add or change it, when you press "Download now", on the schedule you chose, and when the
-  browser starts if an earlier download failed. The request carries no cookies and no referrer.
-  The server sees your IP address, as with any request.
 - **Proxy logins.** When a proxy asks for a login, LibreProxy answers with the username and
   password you saved for that proxy's exact host and port. They are sent to no one else.
 
-That is all. LibreProxy makes no other network request, and the project's automated checks fail
-if code that could make one is added (see [docs/AUDIT.md](docs/AUDIT.md)).
+That is all. LibreProxy makes no network request of its own: the browser refuses any connection
+from the extension's pages or its background script, and the project's automated checks fail if
+code that could make one is added (see [docs/AUDIT.md](docs/AUDIT.md)).
 
 ## What it can see
 

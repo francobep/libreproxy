@@ -29,31 +29,24 @@ EXTENSION = ROOT / "extension"
 
 POLICY = {
     # Exactly these, no more and no fewer. docs/PERMISSIONS.md explains each one.
-    "permissions": ["alarms", "proxy", "storage", "webRequest", "webRequestAuthProvider"],
+    "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
     "host_permissions": ["<all_urls>"],
     "content_security_policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-        "connect-src http: https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
         "require-trusted-types-for 'script'; trusted-types 'none'"
     ),
     # Every browser API the code touches: the extension's whole reach, on one screen.
     "chrome_api": [
         "action.setIcon",
         "action.setTitle",
-        "alarms.clear",
-        "alarms.create",
-        "alarms.getAll",
-        "alarms.onAlarm.addListener",
         "proxy.onProxyError.addListener",
         "proxy.settings.clear",
         "proxy.settings.get",
         "proxy.settings.set",
-        "runtime.id",
         "runtime.onInstalled.addListener",
-        "runtime.onMessage.addListener",
         "runtime.onStartup.addListener",
         "runtime.openOptionsPage",
-        "runtime.sendMessage",
         "storage.local.get",
         "storage.local.set",
         "storage.onChanged.addListener",
@@ -62,8 +55,9 @@ POLICY = {
         "tabs.query",
         "webRequest.onAuthRequired.addListener",
     ],
-    # The only file allowed to make a network request, and how many it may contain.
-    "fetch_calls": {"background.js": 1},
+    # Files allowed to make a network request: none. The content security
+    # policy above has no connect-src, so the browser would refuse one anyway.
+    "fetch_calls": {},
 }
 
 # Manifest keys that would widen what the extension can reach or who can reach it.
@@ -91,7 +85,7 @@ FORBIDDEN_IN_JS = {
     r"\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bsrcdoc\b": "no markup is built from a string",
     r"\bdocument\s*\.\s*write": "no markup is written into the document",
     r"\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b": "no code is built from a string",
-    r"\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bWebTransport\b": "no network channel besides fetch",
+    r"\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bWebTransport\b": "no network channel of any kind",
     r"\bchrome\s*\.\s*storage\s*\.\s*sync\b": "settings are never put in synced storage",
     r"\bdocument\s*\.\s*cookie\b|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b": "nothing is stored outside chrome.storage",
     r"\bchrome\s*\.\s*(scripting|debugger|cookies|history|downloads|nativeMessaging)\b": "no browser API that reads or controls other data",
@@ -225,6 +219,10 @@ def audit_javascript() -> None:
     calls = {name: len(re.findall(r"\bfetch\s*\(", text)) for name, text in scripts.items()}
     calls = {name: count for name, count in calls.items() if count}
     check("network requests are made only where the policy says", calls == POLICY["fetch_calls"], calls)
+
+    # chrome.proxy also accepts the address of a PAC script and downloads it itself.
+    by_address = [name for name, text in scripts.items() if re.search(r"\bpacScript\s*:\s*\{[^}]*\burl\b", text)]
+    check("a PAC script is never given to the browser as an address", not by_address, by_address)
 
     used = sorted({api for text in scripts.values() for line in code_lines(text) for api in CHROME_API.findall(line)})
     extra = [api for api in used if api not in POLICY["chrome_api"]]

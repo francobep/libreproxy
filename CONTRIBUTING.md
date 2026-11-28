@@ -20,7 +20,7 @@ reason, stated up front.
    [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) in the same pull request. The audit fails until
    its policy is changed, on purpose: it makes such a change impossible to miss in review.
 3. **No HTML from strings.** Build nodes with `h()` from `extension/lib/dom.js`.
-4. **Everything from outside is normalised first**: storage, files, messages. See
+4. **Everything from outside is normalised first**: storage and files. See
    `extension/lib/model.js`.
 5. **Behaviour has a test.** `tests/run.py` drives the real extension in a real browser; add a
    check that fails without your change.
@@ -43,7 +43,7 @@ python3 tests/run.py       # end-to-end tests (add --browser edge)
 ## Pull requests
 
 - Keep each pull request to one change, with a description of what it does and how you checked it.
-- Write commit subjects in the imperative, under about 70 characters ("Refuse PAC downloads over
+- Write commit subjects in the imperative, under about 70 characters ("Refuse PAC scripts over
   2 MB"); explain the why in the body when it is not obvious.
 - Add a line to "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if users will notice the change.
 - Sign your commits if you can (`git commit -S`); the `main` branch only accepts signed commits,

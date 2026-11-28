@@ -294,6 +294,8 @@ class _Quiet(BaseHTTPRequestHandler):
 
     def reply(self, status: int, body: bytes, headers: list[tuple[str, str]] = ()) -> None:
         self.send_response(status)
+        # Lets a test page served by one of these servers read the reply of another.
+        self.send_header("Access-Control-Allow-Origin", "*")
         for name, value in headers:
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
@@ -355,7 +357,8 @@ def start_socks5(name: str, log: list) -> socketserver.ThreadingTCPServer:
             log.append((name, "SOCKS5", f"{host}:{port}"))
             body = f"{name}|{host}:{port}".encode()
             self.wfile.write(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\n"
+                b"Connection: close\r\nContent-Length: "
                 + str(len(body)).encode()
                 + b"\r\n\r\n"
                 + body
@@ -373,7 +376,7 @@ def start_origin(files: dict[str, str]) -> ThreadingHTTPServer:
 
     /echo      JSON of the request headers, plus a few response headers
                (/echo?plain sends the same body as text/plain)
-    <path>     any entry of `files` (mutable, so tests can change a PAC script)
+    <path>     any entry of `files` (mutable, so tests can change what is served)
     otherwise  "ORIGIN|<path>"
     """
 

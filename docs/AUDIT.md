@@ -15,9 +15,9 @@ python3 tests/run.py       # the real extension in a real browser, against local
 ```
 
 Neither needs anything installed besides Python 3.10+ and Chrome or Edge. `tools/audit.py` is
-under 300 lines of standard-library Python; read it first, because the rest of this guide leans
+about 350 lines of standard-library Python; read it first, because the rest of this guide leans
 on it. Its `POLICY` block at the top is the extension's whole reach on one screen: permissions,
-content security policy, every browser API call, and the one file allowed to use the network.
+content security policy, every browser API call, and the fact that no file may use the network.
 
 ## 2. Read the code in this order
 
@@ -35,21 +35,22 @@ content security policy, every browser API call, and the one file allowed to use
 
 ## 3. Where the sensitive operations are
 
-Each of these exists in exactly one place.
+Each of these exists in exactly one place. A network request and a message listener are not in
+the table because the extension has neither: the content security policy in the manifest has no
+`connect-src`, so the browser refuses any connection the extension's own code might attempt.
 
-| Operation                | Location                                                                 | What to confirm                                                                             |
-| ------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Network request          | `downloadPac()` in `background.js`                                       | The address comes from a PAC profile; no cookies, no referrer; size is bounded              |
-| Use of saved passwords   | `findCredentials()` and the `onAuthRequired` listener in `background.js` | Proxy challenges only; exact host and port; once per request                                |
-| Changing the proxy       | `applyProxy()` in `background.js`                                        | The only call to `proxy.settings.set` and `clear`                                           |
-| Generating code          | `buildSwitchPac()` in `lib/pac.js`                                       | User strings pass through `JSON.stringify()`; only PAC profile scripts are embedded as code |
-| Reading a file from disk | `readBackup()` in `options/options.js`                                   | Size limit, then normalisation and validation; never activates a profile                    |
-| Receiving a message      | `runtime.onMessage` listener in `background.js`                          | Sender is this extension; one message type; the argument is only used as a lookup key       |
+| Operation                 | Location                                                                 | What to confirm                                                                             |
+| ------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Use of saved passwords    | `findCredentials()` and the `onAuthRequired` listener in `background.js` | Proxy challenges only; exact host and port; once per request                                |
+| Changing the proxy        | `applyProxy()` in `background.js`                                        | The only call to `proxy.settings.set` and `clear`                                           |
+| Generating code           | `buildSwitchPac()` in `lib/pac.js`                                       | User strings pass through `JSON.stringify()`; only PAC profile scripts are embedded as code |
+| Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js`                                   | Always the text (`data`), never an address for the browser to download                      |
+| Reading a file from disk  | `readBackup()` in `options/options.js`                                   | Size limit, then normalisation and validation; never activates a profile                    |
 
 Useful searches:
 
 ```sh
-grep -rn "fetch(" extension/                 # one result
+grep -rn "fetch(" extension/                 # no result
 grep -rnE "chrome\.[a-zA-Z.]+" extension/ -o | sort | uniq -c   # the API surface
 grep -rn "password" extension/               # every place a password is touched
 ```
@@ -59,7 +60,8 @@ grep -rn "password" extension/               # every place a password is touched
 `tools/audit.py` fails on any of these, and the linter (`eslint.config.js`) has matching rules:
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`
-- `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, or a second `fetch`
+- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`
+- a PAC script given to the browser as an address instead of as text
 - `chrome.storage.sync`, `localStorage`, `document.cookie`
 - dynamic `import()`, or an import from anywhere but this folder
 - inline scripts, inline styles or event-handler attributes in the HTML files
@@ -109,8 +111,6 @@ Be aware of the gaps:
 
 - The tests drive HTTP and SOCKS5 proxies. HTTPS and SOCKS4 proxies are covered only as generated
   configuration, not with live traffic.
-- A scheduled PAC refresh is tested up to the alarm being registered; the refresh itself is
-  tested through the "Download now" path, which runs the same function.
 - Tests run on Linux, in Chrome and Edge.
 - The limits listed in [THREAT-MODEL.md](THREAT-MODEL.md) are design limits; no check removes
   them.
