@@ -1,0 +1,26 @@
+{
+  "name": "libreproxy",
+  "version": "0.1.0",
+  "description": "Development tools for LibreProxy. The extension itself has no dependencies.",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --project tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run lint && npm run typecheck && npm run format:check"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/chrome": "0.3.9",
+    "eslint": "10.16.0",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2"
+  }
+}

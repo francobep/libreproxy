@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest something LibreProxy should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation you are in, rather than the solution you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like to see
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      description: LibreProxy stays small on purpose so that it can be read in one sitting.
+      options:
+        - label: This needs no new permission, dependency or network request (or I explain above why it is worth one).

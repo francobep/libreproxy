@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The LibreProxy authors
+"""Checks the security promises this project makes about its own source.
+
+Every claim in README.md and docs/THREAT-MODEL.md that can be checked by
+reading files is checked here, so that a change which breaks one fails CI
+instead of going unnoticed. Standard library only; it runs anywhere.
+
+    python3 tools/audit.py                 # the working tree
+    python3 tools/audit.py --tag v1.2.3    # also: this is what the tag releases
+
+To change what the extension may do, change POLICY below in the same commit.
+That makes a wider permission or a new network request impossible to miss in
+review.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXTENSION = ROOT / "extension"
+
+POLICY = {
+    # Exactly these, no more and no fewer. docs/PERMISSIONS.md explains each one.
+    "permissions": ["alarms", "proxy", "storage", "webRequest", "webRequestAuthProvider"],
+    "host_permissions": ["<all_urls>"],
+    "content_security_policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src http: https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+        "require-trusted-types-for 'script'; trusted-types 'none'"
+    ),
+    # Every browser API the code touches: the extension's whole reach, on one screen.
+    "chrome_api": [
+        "action.setIcon",
+        "action.setTitle",
+        "alarms.clear",
+        "alarms.create",
+        "alarms.getAll",
+        "alarms.onAlarm.addListener",
+        "proxy.onProxyError.addListener",
+        "proxy.settings.clear",
+        "proxy.settings.get",
+        "proxy.settings.set",
+        "runtime.id",
+        "runtime.onInstalled.addListener",
+        "runtime.onMessage.addListener",
+        "runtime.onStartup.addListener",
+        "runtime.openOptionsPage",
+        "runtime.sendMessage",
+        "storage.local.get",
+        "storage.local.set",
+        "storage.onChanged.addListener",
+        "storage.session.get",
+        "storage.session.set",
+        "tabs.query",
+        "webRequest.onAuthRequired.addListener",
+    ],
+    # The only file allowed to make a network request, and how many it may contain.
+    "fetch_calls": {"background.js": 1},
+}
+
+# Manifest keys that would widen what the extension can reach or who can reach it.
+FORBIDDEN_MANIFEST_KEYS = (
+    "chrome_url_overrides",
+    "content_scripts",
+    "devtools_page",
+    "externally_connectable",
+    "key",
+    "oauth2",
+    "optional_host_permissions",
+    "optional_permissions",
+    "sandbox",
+    "update_url",
+    "web_accessible_resources",
+)
+
+# What may be in the extension folder: source a person can read, and icons.
+ALLOWED_SUFFIXES = {".css", ".html", ".js", ".json", ".png"}
+MAX_LINE_LENGTH = 160  # nothing minified or bundled
+MAX_FILE_BYTES = 100_000
+
+# Constructs that have no business in this extension, keyed by pattern; the value names the check.
+FORBIDDEN_IN_JS = {
+    r"\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bsrcdoc\b": "no markup is built from a string",
+    r"\bdocument\s*\.\s*write": "no markup is written into the document",
+    r"\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b": "no code is built from a string",
+    r"\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bWebTransport\b": "no network channel besides fetch",
+    r"\bchrome\s*\.\s*storage\s*\.\s*sync\b": "settings are never put in synced storage",
+    r"\bdocument\s*\.\s*cookie\b|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b": "nothing is stored outside chrome.storage",
+    r"\bchrome\s*\.\s*(scripting|debugger|cookies|history|downloads|nativeMessaging)\b": "no browser API that reads or controls other data",
+}
+
+# The header every source file starts with. (The markers stop the REUSE tool
+# from reading this line as the licence of this file.)
+# REUSE-IgnoreStart
+LICENCE_TAG = "SPDX-License-Identifier: GPL-3.0-or-later"
+# REUSE-IgnoreEnd
+
+# chrome.a.b.c, written without the leading "chrome.".
+CHROME_API = re.compile(r"\bchrome\.((?:[A-Za-z]+\.)*[A-Za-z]+)")
+
+# import(...), or an import/export whose source is not a relative path.
+NOT_A_LOCAL_STATIC_IMPORT = re.compile(
+    r"""\bimport\s*\(|^\s*import\s+['"](?!\.{1,2}/)|^\s*(?:import\b.*|export\b.*|\})\s*\bfrom\s+['"](?!\.{1,2}/)"""
+)
+
+# A browser's name as a word. The lower-case "chrome." of the extension API does not match.
+BROWSER_NAME = re.compile(r"\b(Chrome|Chromium|Edge|Firefox|Safari|Opera|Brave)\b")
+
+failures: list[str] = []
+
+
+def check(name: str, ok: bool, detail: object = "") -> None:
+    print(f"  {'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f"\n         -> {detail}"))
+    if not ok:
+        failures.append(name)
+
+
+def source_files(suffix: str) -> list[Path]:
+    return sorted(EXTENSION.rglob(f"*{suffix}"))
+
+
+def relative(path: Path) -> str:
+    return path.relative_to(EXTENSION).as_posix()
+
+
+def code_lines(text: str) -> list[str]:
+    """The lines of a script without its comments.
+
+    JSDoc names types as chrome.x.Y and import('./file.js').Name; those are
+    not uses of an API or imports of a module, so two checks look at code only.
+    """
+    lines = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith(("*", "/*", "//")):
+            lines.append(re.sub(r"/\*.*?\*/", "", line))
+    return lines
+
+
+def audit_manifest(manifest: dict) -> None:
+    print("\nmanifest")
+    check("Manifest V3", manifest.get("manifest_version") == 3, manifest.get("manifest_version"))
+    check(
+        "permissions are exactly the documented ones",
+        sorted(manifest.get("permissions", [])) == POLICY["permissions"],
+        manifest.get("permissions"),
+    )
+    check(
+        "host permissions are exactly the documented ones",
+        manifest.get("host_permissions", []) == POLICY["host_permissions"],
+        manifest.get("host_permissions"),
+    )
+    csp = manifest.get("content_security_policy", {})
+    check(
+        "content security policy is the documented one",
+        csp == {"extension_pages": POLICY["content_security_policy"]},
+        csp,
+    )
+    present = [key for key in FORBIDDEN_MANIFEST_KEYS if key in manifest]
+    check("no content scripts, web-accessible resources or other widening keys", not present, present)
+    worker = manifest.get("background", {})
+    check(
+        "the service worker is a local ES module",
+        worker == {"service_worker": "background.js", "type": "module"},
+        worker,
+    )
+
+
+def audit_files() -> None:
+    print("\nfiles")
+    odd, long_lines, big = [], [], []
+    for path in sorted(EXTENSION.rglob("*")):
+        name = relative(path)
+        if path.is_symlink():
+            odd.append(f"{name} (symlink)")
+        if path.is_dir():
+            continue
+        if name != "LICENSE" and path.suffix not in ALLOWED_SUFFIXES:
+            odd.append(name)
+        if path.name.startswith("."):
+            odd.append(f"{name} (hidden)")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            big.append(name)
+        if path.suffix in {".css", ".html", ".js"}:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if len(line) > MAX_LINE_LENGTH:
+                    long_lines.append(f"{name}:{number}")
+    check("only readable source, icons and the licence are shipped", not odd, odd)
+    check(f"no file is larger than {MAX_FILE_BYTES // 1000} kB", not big, big)
+    check(f"no line is longer than {MAX_LINE_LENGTH} characters (nothing minified)", not long_lines, long_lines)
+
+    missing = [
+        relative(path)
+        for suffix in (".css", ".html", ".js")
+        for path in source_files(suffix)
+        if LICENCE_TAG not in "\n".join(path.read_text("utf-8").splitlines()[:3])
+    ]
+    check("every source file states its licence", not missing, missing)
+    check(
+        "the shipped LICENSE is the project's LICENSE",
+        (EXTENSION / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(),
+    )
+
+
+def audit_javascript() -> None:
+    print("\njavascript")
+    scripts = {relative(path): path.read_text(encoding="utf-8") for path in source_files(".js")}
+
+    for pattern, reason in FORBIDDEN_IN_JS.items():
+        hits = [
+            f"{name}:{number}"
+            for name, text in scripts.items()
+            for number, line in enumerate(text.splitlines(), 1)
+            if re.search(pattern, line)
+        ]
+        check(reason, not hits, hits)
+
+    calls = {name: len(re.findall(r"\bfetch\s*\(", text)) for name, text in scripts.items()}
+    calls = {name: count for name, count in calls.items() if count}
+    check("network requests are made only where the policy says", calls == POLICY["fetch_calls"], calls)
+
+    used = sorted({api for text in scripts.values() for line in code_lines(text) for api in CHROME_API.findall(line)})
+    extra = [api for api in used if api not in POLICY["chrome_api"]]
+    unused = [api for api in POLICY["chrome_api"] if api not in used]
+    check("only the browser APIs listed in the policy are used", not extra, extra)
+    check("the policy lists no browser API that is not used", not unused, unused)
+
+    remote = [
+        name
+        for name, text in scripts.items()
+        if any(NOT_A_LOCAL_STATIC_IMPORT.search(line) for line in code_lines(text))
+    ]
+    check("modules are imported statically, from this folder only", not remote, remote)
+
+
+def audit_pages() -> None:
+    print("\npages")
+    inline, remote = [], []
+    for path in source_files(".html"):
+        text = path.read_text(encoding="utf-8")
+        name = relative(path)
+        for script in re.findall(r"<script\b[^>]*>", text):
+            if 'type="module"' not in script or not re.search(r'src="[\w./-]+\.js"', script):
+                inline.append(f"{name}: {script}")
+        if re.search(r"<script\b[^>]*>(?!</script>)", text):
+            inline.append(f"{name}: a script element with content")
+        if re.search(r"<style\b|\sstyle=|\son[a-z]+=", text):
+            inline.append(f"{name}: inline style or event handler")
+        if re.search(r"""(src|href|action)=["'](?:[a-z][a-z0-9+.-]*:|//)""", text):
+            remote.append(name)
+    for path in source_files(".css"):
+        if re.search(r"@import|url\(", path.read_text(encoding="utf-8")):
+            remote.append(relative(path))
+    check("pages load scripts only as local modules, with nothing inline", not inline, inline)
+    check("pages and stylesheets reference no outside resource", not remote, remote)
+
+
+def audit_store_rules(manifest: dict) -> None:
+    """Limits set by the Chrome Web Store and Edge Add-ons (see docs/STORE-SUBMISSION.md)."""
+    print("\nstore rules")
+    name, description = manifest.get("name", ""), manifest.get("description", "")
+    check("the name is at most 75 characters", 0 < len(name) <= 75, len(name))
+    check("the description is at most 132 characters", 0 < len(description) <= 132, len(description))
+
+    wrong = []
+    for size, file in manifest.get("icons", {}).items():
+        header = (EXTENSION / file).read_bytes()[:24]
+        width, height = int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+        if header[:8] != b"\x89PNG\r\n\x1a\n" or (width, height) != (int(size), int(size)):
+            wrong.append(f"{file}: {width}x{height}")
+    check("icons are PNG files of the size they are declared as", not wrong, wrong)
+    check("there is a 128 px icon", "128" in manifest.get("icons", {}), sorted(manifest.get("icons", {})))
+
+    # Edge does not accept an extension that names another browser, so the
+    # interface says "the browser". Comments may name one; what users see may not.
+    named = [name, description] if BROWSER_NAME.search(f"{name} {description}") else []
+    for path in source_files(".js") + source_files(".html"):
+        text = path.read_text(encoding="utf-8")
+        lines = code_lines(text) if path.suffix == ".js" else text.splitlines()
+        named += [f"{relative(path)}: {line.strip()}" for line in lines if BROWSER_NAME.search(line)]
+    check("the name, description and interface name no particular browser", not named, named)
+
+
+def audit_versions(manifest: dict, tag: str | None) -> None:
+    print("\nversions")
+    version = manifest.get("version", "")
+    check("the version is three numbers", bool(re.fullmatch(r"\d+\.\d+\.\d+", version)), version)
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    check("package.json carries the same version", package.get("version") == version, package.get("version"))
+    check("package.json declares no runtime dependencies", not package.get("dependencies"), package.get("dependencies"))
+    if tag is not None:
+        check("the tag matches the manifest version", tag == f"v{version}", f"tag {tag}, manifest {version}")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        dated = re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.MULTILINE)
+        check("CHANGELOG.md has a dated section for this version", bool(dated), f"no '## [{version}] - YYYY-MM-DD'")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tag", help="a release tag (vX.Y.Z) that must match the manifest and the changelog")
+    args = parser.parse_args()
+
+    manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
+    audit_manifest(manifest)
+    audit_files()
+    audit_javascript()
+    audit_pages()
+    audit_store_rules(manifest)
+    audit_versions(manifest, args.tag)
+
+    print(f"\n{len(failures)} failed" if failures else "\nAll checks passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

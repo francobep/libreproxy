@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 The LibreProxy authors */
+
+body {
+  width: 300px;
+  padding: 6px;
+}
+
+#warning {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  background: none;
+  border: 1px solid transparent;
+  text-align: left;
+}
+
+.profile:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: transparent;
+}
+
+.profile.active {
+  background: var(--panel);
+  border-color: var(--line);
+  font-weight: 600;
+}
+
+.profile .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile .type {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+#site {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.site-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.site-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.site-row button {
+  grid-column: 1 / -1;
+}
+
+footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}

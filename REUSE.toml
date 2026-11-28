@@ -1,0 +1,9 @@
+version = 1
+
+# Source files carry their own SPDX header. This covers what cannot (icons,
+# JSON, lock files) and anything else without one.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 The LibreProxy authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>LibreProxy options</title>
+    <link rel="stylesheet" href="../lib/base.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <h1>LibreProxy</h1>
+        <nav id="profile-list" aria-label="Profiles"></nav>
+        <button id="new-profile" type="button" class="primary">New profile</button>
+        <div class="sidebar-foot">
+          <div class="button-row">
+            <button id="export" type="button">Export</button>
+            <button id="import" type="button">Import</button>
+          </div>
+          <input id="import-file" type="file" accept="application/json,.json" hidden />
+          <p class="hint">Backups contain saved proxy passwords in plain text.</p>
+        </div>
+      </aside>
+
+      <main>
+        <div id="notice" class="notice" hidden>
+          <p>The settings were changed elsewhere while you were editing.</p>
+          <button id="reload" type="button">Discard my edits and reload</button>
+        </div>
+        <div id="message" class="notice" role="alert" hidden></div>
+        <div id="editor"></div>
+      </main>
+    </div>
+
+    <div id="save-bar" hidden>
+      <ul id="problems"></ul>
+      <div class="save-actions">
+        <span>You have unsaved changes.</span>
+        <button id="discard" type="button">Discard</button>
+        <button id="save" type="button" class="primary">Save changes</button>
+      </div>
+    </div>
+
+    <dialog id="new-dialog">
+      <form method="dialog">
+        <h2>New profile</h2>
+        <label class="field">
+          <span>Name</span>
+          <input id="new-name" type="text" maxlength="60" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Type</span>
+          <select id="new-type">
+            <option value="fixed">Proxy server: send traffic through one proxy</option>
+            <option value="switch">Auto switch: pick a profile per site with rules</option>
+            <option value="pac">PAC script: from a URL or pasted</option>
+          </select>
+        </label>
+        <div class="dialog-actions">
+          <button value="cancel">Cancel</button>
+          <button value="ok" class="primary">Create</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirm-dialog">
+      <form method="dialog">
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button value="cancel">Cancel</button>
+          <button id="confirm-ok" value="ok" class="primary">OK</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

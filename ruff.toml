@@ -1,0 +1,8 @@
+# Lint and format settings for the Python under tests/ and tools/.
+line-length = 120
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# Long lines are JavaScript snippets and check names; wrapping them hurts.
+ignore = ["E501"]

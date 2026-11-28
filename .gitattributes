@@ -1,0 +1,4 @@
+# One line-ending everywhere, so a checkout on any system gives the same bytes
+# (the release archive is built straight from these files).
+* text=auto eol=lf
+*.png binary
