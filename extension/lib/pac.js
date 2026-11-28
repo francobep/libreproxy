@@ -88,13 +88,10 @@ export function toAscii(source) {
  * @returns {string}
  */
 export function wildcardToRegExpSource(pattern) {
-  let out = '';
-  for (const ch of pattern) {
-    if (ch === '*') out += '.*';
-    else if (ch === '?') out += '.';
-    else out += ch.replace(/[\\^$.|+()[\]{}/-]/, '\\$&');
-  }
-  return out;
+  // Escape everything that is special in a regular expression except the two
+  // wildcards, then translate those.
+  const escaped = pattern.replace(/[\\^$.|+()[\]{}/-]/g, '\\$&');
+  return escaped.replace(/\*/g, '.*').replace(/\?/g, '.');
 }
 
 /**
