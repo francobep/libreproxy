@@ -25,7 +25,7 @@ All of these are met. The ones marked "audit" or "tests" are enforced by CI.
 - **The designated API for the job.** Proxy settings are changed only through the proxy API.
 - **A single purpose:** switching the browser's proxy.
 - **Settings change only when the user asks, and can be undone.** The proxy changes only when a
-  profile is picked; "System proxy" hands control back. Tests.
+  mode is chosen; "System" hands control back. Tests.
 - **No `update_url` or `key` in the manifest** (Edge requires `update_url` to be absent). Audit.
 - **No other browser named in the extension's name, description or interface** (Edge policy
   1.1.2). The interface says "the browser".
@@ -39,40 +39,40 @@ All of these are met. The ones marked "audit" or "tests" are enforced by CI.
 
 ## What to enter in the forms
 
-**Single purpose.** "LibreProxy switches the browser's proxy configuration between profiles the
-user defines: proxy servers, PAC scripts and per-site rules."
+**Single purpose.** "LibreProxy switches the browser's proxy configuration between the modes the
+user chooses: no proxy, one of the user's proxies or PAC scripts, or a proxy per site by the
+user's rules."
 
 **Permission justifications.**
 
-- `proxy`: sets the browser's proxy to the profile the user picks.
-- `storage`: keeps the user's profiles on the device.
-- `activeTab`: when the user clicks the toolbar button while an auto switch profile is active,
-  the popup reads the address of that tab to show which rule applies and to suggest a rule for the
-  site. No page content is read or changed.
+- `proxy`: sets the browser's proxy to the mode the user chooses.
+- `storage`: keeps the user's proxies and rules on the device.
+- `activeTab`: when the user clicks the toolbar button, the popup reads the address of that tab
+  to show where the site goes and to let the user choose a proxy for it. No page content is read
+  or changed.
 - Host permissions: none are requested.
 
 **Remote code.** "No, I am not using remote code." Nothing the extension runs or hands to the
-browser comes from the network. Mention in the notes for reviewers that a PAC profile holds a
-script the user pastes, and that an auto switch profile is turned into a PAC script on the device
-from the user's own rules; both go to the browser's proxy API, which runs PAC scripts in its own
-sandbox.
+browser comes from the network. Mention in the notes for reviewers that a PAC script is one the
+user pastes, and that the rules of Auto mode are turned into a PAC script on the device; both go
+to the browser's proxy API, which runs PAC scripts in its own sandbox.
 
 **Data use.** The extension reads the address of the current tab when the user opens the popup
-("web browsing activity" in the words of Chrome's policy). It is used on the device to suggest a
-rule, kept only if the user adds that rule, and never transmitted, sold or used for anything
-else. Declare it rather than answer "no data": Chrome's user data FAQ says data that is only
+("web browsing activity" in the words of Chrome's policy). It is used on the device to show where
+the site goes; only the site's name is kept, in a rule, if the user makes a choice for it; and
+it is never transmitted, sold or used for anything else. Declare it rather than answer "no data": Chrome's user data FAQ says data that is only
 processed on the device must be disclosed too. The extension handles no authentication
 information.
 
 **Privacy policy URL.** `https://github.com/francobep/libreproxy/blob/main/PRIVACY.md`
 
 **Listing text.** It must say that the extension changes the browser's proxy settings, and that
-the popup can suggest a rule from the address of the current tab. Do not name other browsers in
+the popup reads the address of the current tab to show and choose where that site goes. Do not name other browsers in
 the Edge listing, and do not use other extensions' names in either.
 
-**Notes for reviewers.** How to test without a proxy of their own: create a "Proxy server"
-profile pointing at any HTTP proxy, pick it in the popup, load a page; pick "System proxy" to
-undo. If their proxy asks for a login, the browser asks for it with its own prompt; the
+**Notes for reviewers.** How to test: add a proxy in the options page pointing at any HTTP
+proxy, pick it from the toolbar button, load a page; pick "System" to undo. To see Auto mode,
+pick "Auto", open any site, click the toolbar button and choose the proxy under "This site". If their proxy asks for a login, the browser asks for it with its own prompt; the
 extension has no field for one.
 
 **Images** (not in this repository yet). Chrome: at least one screenshot of 1280x800 or 640x400.

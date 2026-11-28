@@ -4,7 +4,7 @@
 // Maps a profile to the value chrome.proxy.settings.set() expects.
 
 import { findProfile } from './model.js';
-import { buildSwitchPac, toAscii } from './pac.js';
+import { buildAutoPac, toAscii } from './pac.js';
 
 /**
  * @typedef {import('./model.js').Server} Server
@@ -23,10 +23,10 @@ function chromeServer(server) {
 }
 
 /**
- * @param {Profile} profile
+ * @param {Profile} profile  The mode in force.
  * @param {Config} config
- * @returns {chrome.proxy.ProxyConfig | null}  Null for "System proxy": give
- *   up control of the proxy settings altogether.
+ * @returns {chrome.proxy.ProxyConfig | null}  Null for "System": give up
+ *   control of the proxy settings altogether.
  */
 export function buildProxyConfig(profile, config) {
   switch (profile.type) {
@@ -61,8 +61,8 @@ export function buildProxyConfig(profile, config) {
       if (!profile.script.trim()) return { mode: 'direct' };
       return { mode: 'pac_script', pacScript: { data: toAscii(profile.script) } };
 
-    case 'switch': {
-      const data = buildSwitchPac(profile, (id) => findProfile(config, id));
+    case 'auto': {
+      const data = buildAutoPac(config, (id) => findProfile(config, id));
       return { mode: 'pac_script', pacScript: { data } };
     }
   }

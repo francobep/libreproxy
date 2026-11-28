@@ -20,6 +20,7 @@ const PROPERTIES = /** @type {const} */ ([
   'max',
   'maxLength',
   'min',
+  'open',
   'placeholder',
   'rows',
   'spellcheck',

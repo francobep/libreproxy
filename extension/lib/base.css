@@ -159,6 +159,85 @@ button.icon {
   font-size: 11.5px;
 }
 
+/* The small upper-case title of a section. */
+.label {
+  flex: none;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dot.hollow {
+  background: none;
+  border: 2px solid var(--muted);
+}
+
+/* A button that does not ask for attention. */
+button.quiet {
+  padding: 3px 8px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+button.quiet:hover:not(:disabled) {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+/* A button that reads as a link inside a sentence. */
+button.link {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* A quiet box for an empty state or an explanation. */
+.callout {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+
+/* A row of choices, one of which is on. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 11px;
+  overflow: hidden;
+  background: var(--bg);
+  border-radius: 999px;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.chip.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+button.chip .dot {
+  width: 9px;
+  height: 9px;
+}
+
 [hidden] {
   display: none !important;
 }

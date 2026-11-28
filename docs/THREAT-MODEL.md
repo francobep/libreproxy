@@ -77,7 +77,8 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 - **Defence:** LibreProxy has access to no site: no host permission, no `tabs` permission, no
   content scripts and no request listener. The one thing it can learn is the address of the tab
   you are on when you click its toolbar button, which the browser lends through `activeTab` and
-  the popup uses to suggest a rule. It is not stored unless you add the rule.
+  the popup uses to show where that site goes. Only the site's name is stored, in a rule, and
+  only if you make a choice for it.
 - **Checked by:** the audit (permissions are exactly `activeTab`, `proxy` and `storage`, with no
   host permission); tests "the extension cannot read a tab's address on its own", "a click on the
   toolbar button lends the popup the tab's address" and "the click lent that one tab only:
@@ -95,11 +96,11 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 
 ### Importing a file changes where traffic goes
 
-- **Defence:** an import keeps the profile that is active now if the file still has it, and
-  otherwise falls back to "System proxy". A file can never activate a profile of its choosing.
-  Importing also asks for confirmation and says how many profiles will be replaced.
-- **Checked by:** tests "importing keeps the active profile" and "a rejected import changes
-  nothing".
+- **Defence:** an import keeps the mode that is in force if the file still has it, and otherwise
+  falls back to "System". A file can never put a mode of its choosing in force. Importing also
+  asks for confirmation and says how much will be replaced.
+- **Checked by:** tests "importing keeps the mode that is in force" and "a rejected import
+  changes nothing".
 
 ### A PAC script changes without your knowledge
 
@@ -139,10 +140,10 @@ These are real, and worth knowing before you rely on LibreProxy.
 - **A PAC script is trusted.** A PAC script is a program that you choose to run. The browser runs
   it in its own PAC sandbox, away from the extension's pages and storage. Inside
   that sandbox it sees the host of every request it is asked about (the full address for plain
-  `http://`) and can leak what it sees, for example through DNS lookups. When a PAC profile is the
-  target of an auto switch rule, its script is embedded in the generated script and shares that
-  sandbox with it, so it could influence requests the rules meant for another profile. Treat a PAC
-  script as trusted with all traffic while a profile that uses it is active.
+  `http://`) and can leak what it sees, for example through DNS lookups. When a script is the
+  target of an Auto rule, it is embedded in the generated script and shares that sandbox with
+  it, so it could influence requests the rules meant for something else. Treat a PAC script as
+  trusted with all traffic while it is in use, for everything or by a rule in Auto mode.
 - **The proxy sees your traffic.** That is what a proxy is: it sees every plain `http://` request
   and the host name of every `https://` one. LibreProxy chooses the proxy; it cannot make it
   trustworthy.

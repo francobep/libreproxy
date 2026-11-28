@@ -10,7 +10,7 @@ holds the same permissions and the same API calls, and CI fails if the code and 
 
 Lets an extension set the browser's proxy configuration.
 
-- **Used for:** applying the profile you pick (`applyProxy()` in
+- **Used for:** applying the mode you choose (`applyProxy()` in
   [`background.js`](../extension/background.js)), and reading who controls the proxy settings so
   the popup can warn when another extension or a policy does.
 - **Calls:** `proxy.settings.set`, `proxy.settings.clear`, `proxy.settings.get`,
@@ -20,7 +20,8 @@ Lets an extension set the browser's proxy configuration.
 
 Lets an extension keep data in the browser profile.
 
-- **Used for:** your profiles and the active profile (`storage.local`); the last error to show
+- **Used for:** your proxies, rules and scripts, and the mode in force (`storage.local`); the
+  last error to show
   in the popup (`storage.session`, cleared when the browser closes).
 - **Not used:** `storage.sync`. Settings stay on this device and are never synced to an account.
   The linter and the audit reject any use of it.
@@ -31,14 +32,14 @@ Lends an extension the tab you are looking at when you invoke the extension, her
 toolbar button. The loan ends when that tab moves to another site or closes. It shows no warning
 when the extension is installed.
 
-- **Used for:** one call, `tabs.query`, in the popup. While an auto switch profile is active the
-  popup reads the address of the current tab to show which rule applies to it and to suggest a
-  new rule for that site.
+- **Used for:** one call, `tabs.query`, in the popup, which reads the address of the current tab
+  to show where that site goes and to let you choose a proxy for it. The popup can also reload
+  that tab (`tabs.reload`) after you change where the site goes; reloading needs no permission.
 - **What this permission would also allow:** during the loan, an extension that also had the
   `scripting` permission could run code in that tab. LibreProxy does not ask for `scripting`, has
   no content scripts, and the audit rejects any use of that API.
 - **Without the click there is nothing:** opened any other way, the popup gets no address and
-  leaves the rule suggestion out. The tests check all three cases: no address before the click,
+  leaves the part about the site out. The tests check all three cases: no address before the click,
   the address after it, and no address for a different tab.
 
 ## What LibreProxy does not ask for
@@ -57,18 +58,19 @@ when the extension is installed.
 This is the complete list, grouped by where it is used. It is the `chrome_api` entry of the policy
 in [`tools/audit.py`](../tools/audit.py).
 
-| API                                          | Where                   | Purpose                                                 |
-| -------------------------------------------- | ----------------------- | ------------------------------------------------------- |
-| `proxy.settings.set`, `proxy.settings.clear` | service worker          | Apply the active profile, or hand control back          |
-| `proxy.settings.get`                         | popup                   | Warn when something else controls the proxy             |
-| `proxy.onProxyError.addListener`             | service worker          | Record the last proxy error for the popup               |
-| `storage.local.get`, `storage.local.set`     | all                     | Profiles, active profile                                |
-| `storage.session.get`, `storage.session.set` | service worker, popup   | Last error, kept only until the browser closes          |
-| `storage.onChanged.addListener`              | service worker, options | React to a change made in another part of the extension |
-| `action.setIcon`, `action.setTitle`          | service worker          | Toolbar icon in the active profile's colour             |
-| `tabs.query`                                 | popup                   | Address of the current tab, to suggest a rule           |
-| `runtime.onInstalled`, `runtime.onStartup`   | service worker          | Apply the stored profile when the browser starts        |
-| `runtime.openOptionsPage`                    | popup                   | The "Options" button                                    |
+| API                                          | Where                   | Purpose                                                                                                |
+| -------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `proxy.settings.set`, `proxy.settings.clear` | service worker          | Apply the mode in force, or hand control back                                                          |
+| `proxy.settings.get`                         | popup                   | Warn when something else controls the proxy                                                            |
+| `proxy.onProxyError.addListener`             | service worker          | Record the last proxy error for the popup                                                              |
+| `storage.local.get`, `storage.local.set`     | all                     | Proxies, rules, scripts and the mode in force                                                          |
+| `storage.session.get`, `storage.session.set` | all                     | Last error, and the popup's note about what the options page should open; gone when the browser closes |
+| `storage.onChanged.addListener`              | service worker, options | React to a change made in another part of the extension                                                |
+| `action.setIcon`, `action.setTitle`          | service worker          | Toolbar icon in the colour of the mode in force                                                        |
+| `tabs.query`                                 | popup                   | Address of the current tab, to show where the site goes                                                |
+| `tabs.reload`                                | popup                   | The "Reload this tab" button, after a change                                                           |
+| `runtime.onInstalled`, `runtime.onStartup`   | service worker          | Apply the stored mode when the browser starts                                                          |
+| `runtime.openOptionsPage`                    | popup                   | "Options", "Add a proxy" and "All rules"                                                               |
 
 ## What the manifest does not contain
 

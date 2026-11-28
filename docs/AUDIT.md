@@ -27,7 +27,7 @@ content security policy, every browser API call, and the fact that no file may u
 | `extension/lib/model.js`       | `normalizeConfig()` and `normalizeServer()`: how untrusted data is cleaned.                 |
 | `extension/background.js`      | The only code that changes the proxy. No request listener. See the next section.            |
 | `extension/lib/pac.js`         | How user input reaches the generated PAC script (only through `JSON.stringify()`).          |
-| `extension/lib/proxy.js`       | Profile to proxy configuration. Short.                                                      |
+| `extension/lib/proxy.js`       | From the mode in force to a proxy configuration. Short.                                     |
 | `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection.                   |
 | `extension/lib/store.js`       | Storage reads; nothing is used before it is normalised.                                     |
 | `extension/options/options.js` | `readBackup()` and `importBackup()`: what an imported file can and cannot do.               |
@@ -41,13 +41,13 @@ content security policy in the manifest has no `connect-src`, so the browser ref
 connection the extension's own code might attempt, and a proxy server is stored as a protocol, a
 host and a port, with no username or password.
 
-| Operation                 | Location                               | What to confirm                                                                               |
-| ------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Changing the proxy        | `applyProxy()` in `background.js`      | The only call to `proxy.settings.set` and `clear`                                             |
-| Generating code           | `buildSwitchPac()` in `lib/pac.js`     | User strings pass through `JSON.stringify()`; only PAC profile scripts are embedded as code   |
-| Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js` | Always the text (`data`), never an address for the browser to download                        |
-| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never activates a profile                      |
-| Reading a tab's address   | `renderSiteRule()` in `popup/popup.js` | Only the current tab, only after a click on the toolbar button; stored only in a rule you add |
+| Operation                 | Location                               | What to confirm                                                                                                      |
+| ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Changing the proxy        | `applyProxy()` in `background.js`      | The only call to `proxy.settings.set` and `clear`                                                                    |
+| Generating code           | `buildAutoPac()` in `lib/pac.js`       | User strings pass through `JSON.stringify()`; only pasted PAC scripts are embedded as code                           |
+| Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js` | Always the text (`data`), never an address for the browser to download                                               |
+| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never changes the mode in force                                       |
+| Reading a tab's address   | `main()` in `popup/popup.js`           | Only the current tab, only after a click on the toolbar button; only the site's name is stored, in a rule you choose |
 
 Useful searches:
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The LibreProxy authors
 //
-// Turns an auto switch profile into a PAC script, and answers "which profile
-// would this URL use?" for the options page and the popup. Both paths go
-// through compileRule(), so they cannot drift apart.
+// Turns the rules of Auto mode into a PAC script, and answers "where would
+// this address go?" for the options page and the popup. Both paths go through
+// compileRule(), so they cannot drift apart.
 //
 // How user input reaches the generated script:
 //   - patterns, hosts and bypass entries are embedded with JSON.stringify(),
@@ -13,16 +13,18 @@
 //     the generated script, so it must be trusted like any PAC script (see
 //     docs/THREAT-MODEL.md).
 
+import { cleanSite } from './model.js';
+
 /**
  * @typedef {import('./model.js').Server} Server
  * @typedef {import('./model.js').Rule} Rule
  * @typedef {import('./model.js').Profile} Profile
  * @typedef {import('./model.js').FixedProfile} FixedProfile
- * @typedef {import('./model.js').SwitchProfile} SwitchProfile
+ * @typedef {import('./model.js').AutoRules} AutoRules
  */
 
 /**
- * A compiled auto switch rule.
+ * A compiled rule.
  *
  * @typedef {object} CompiledRule
  * @property {'host' | 'url'} on  What the expression is tested against.
@@ -107,8 +109,13 @@ function isRegExp(source) {
 }
 
 /**
- * Compiles one auto switch rule. Returns null when the rule cannot match
- * anything (empty or invalid pattern).
+ * Compiles one rule. Returns null when the rule cannot match anything (empty
+ * or invalid pattern).
+ *
+ * A site rule covers the site and everything under it, which is what people
+ * mean: "example.com" matches example.com, www.example.com and
+ * a.b.example.com, but not badexample.com. "*.example.com" means the same.
+ * Any other use of * or ? is matched against the whole host name.
  *
  * @param {Rule} rule
  * @returns {CompiledRule | null}
@@ -122,12 +129,13 @@ export function compileRule(rule) {
   if (rule.kind === 'url') {
     return { on: 'url', source: `^${wildcardToRegExpSource(pattern)}$`, flags: 'i' };
   }
-  // "*.example.com" also covers example.com itself, which is what people mean.
-  if (pattern.startsWith('*.')) {
-    const rest = wildcardToRegExpSource(pattern.slice(2));
-    return { on: 'host', source: `^(?:.*\\.)?${rest}$`, flags: 'i' };
+  const site = cleanSite(pattern);
+  if (!site) return null;
+  const bare = site.startsWith('*.') ? site.slice(2) : site;
+  if (!/[*?]/.test(bare)) {
+    return { on: 'host', source: `^(?:.*\\.)?${wildcardToRegExpSource(bare)}$`, flags: 'i' };
   }
-  return { on: 'host', source: `^${wildcardToRegExpSource(pattern)}$`, flags: 'i' };
+  return { on: 'host', source: `^${wildcardToRegExpSource(site)}$`, flags: 'i' };
 }
 
 /**
@@ -294,13 +302,13 @@ function targetSource(profile) {
 }
 
 /**
- * Builds the PAC script for an auto switch profile.
+ * Builds the PAC script of Auto mode.
  *
- * @param {SwitchProfile} profile
+ * @param {AutoRules} profile
  * @param {(id: string) => Profile | null} lookup
  * @returns {string}  Pure ASCII PAC script.
  */
-export function buildSwitchPac(profile, lookup) {
+export function buildAutoPac(profile, lookup) {
   /** @type {string[]} */
   const targets = [];
   /** @type {Map<string, number>} */
@@ -333,9 +341,11 @@ export function buildSwitchPac(profile, lookup) {
       `var __lpTargets = [\n${targets.join(',\n')}\n];`,
       `var __lpRules = [\n${rules.join(',\n')}\n];`,
       'return function (url, host) {',
+      // An IPv6 address may arrive in brackets; site rules are written without.
+      '  var name = host.charAt(0) === "[" ? host.slice(1, -1) : host;',
       '  for (var i = 0; i < __lpRules.length; i++) {',
       '    var rule = __lpRules[i];',
-      '    if (rule[1].test(rule[0] ? url : host)) return __lpTargets[rule[2]](url, host);',
+      '    if (rule[1].test(rule[0] ? url : name)) return __lpTargets[rule[2]](url, host);',
       '  }',
       `  return __lpTargets[${fallback}](url, host);`,
       '};',
@@ -346,16 +356,16 @@ export function buildSwitchPac(profile, lookup) {
 }
 
 /**
- * Which rule of a switch profile a URL hits. Mirrors what Chrome hands to a
- * PAC script: for https:// and wss:// only the origin is visible, never the
+ * Which rule an address hits in Auto mode. Mirrors what the browser hands to
+ * a PAC script: for https:// and wss:// only the origin is visible, never the
  * path or query.
  *
- * @param {SwitchProfile} profile
+ * @param {AutoRules} profile
  * @param {string} rawUrl
- * @returns {{ index: number, target: string } | null}  index -1 means the
- *   default profile; null means the URL cannot be parsed.
+ * @returns {{ index: number, target: string } | null}  index -1 means no rule
+ *   matched and the default applies; null means the address cannot be parsed.
  */
-export function resolveSwitch(profile, rawUrl) {
+export function resolveAuto(profile, rawUrl) {
   let url;
   try {
     url = new URL(rawUrl);

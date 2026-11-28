@@ -8,9 +8,9 @@ shows no ads. This applies to every browser it runs in, including Google Chrome 
 Everything stays in the browser profile on your device (`chrome.storage.local`). Nothing is
 synced to an account.
 
-- The profiles you create: names, proxy hosts and ports, bypass lists, rules and pasted PAC
-  scripts.
-- Which profile is active.
+- What you set up: the names, hosts and ports of your proxies, the sites that skip them, the
+  rules of Auto mode and pasted PAC scripts.
+- Which mode is in force.
 
 It stores no username and no password. LibreProxy has nowhere to enter one, and drops any it finds
 in a file you import.
@@ -28,10 +28,10 @@ no part in that: it cannot see the request or what you type.
 
 ## What it can see
 
-- The address of the current tab, when you click the toolbar button while an auto switch profile
-  is active, to suggest a rule for that site. The browser lends it for that one tab, after that
-  click, and takes it back when the tab moves to another site or closes. It is used on the spot
-  and not stored unless you add the rule.
+- The address of the current tab, when you click the toolbar button, to show where that site
+  goes and to let you choose a proxy for it. The browser lends it for that one tab, after that
+  click, and takes it back when the tab moves to another site or closes. It is used on the spot,
+  and only the site's name is stored, in a rule, if you make a choice for it.
 - Nothing else about your browsing. LibreProxy has access to no site and no content scripts, and
   does not read pages, history, cookies or requests.
 

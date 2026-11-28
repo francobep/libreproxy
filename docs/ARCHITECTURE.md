@@ -8,18 +8,29 @@ dependency and no build step. This page explains how the pieces fit together.
 ```
 extension/
   manifest.json        permissions, content security policy, entry points
-  background.js        service worker: applies profiles, paints the icon
+  background.js        service worker: applies the mode in force, paints the icon
   lib/
     model.js           data shapes; normalises and validates everything that comes from outside
-    pac.js             compiles rules and generates the PAC script for auto switch profiles
-    proxy.js           turns a profile into the value chrome.proxy.settings expects
+    pac.js             compiles rules and generates the PAC script of Auto mode
+    proxy.js           turns the mode in force into the value chrome.proxy.settings expects
     store.js           reads storage (always through the normalisers)
     dom.js             the only code that creates DOM nodes
     base.css           shared styles
-  popup/               toolbar popup: pick a profile, add a rule for the current site
-  options/             options page: edit profiles, import and export
+  popup/               toolbar popup: choose the mode, choose where the current site goes
+  options/             options page: proxies, rules by site, PAC scripts, import and export
   icons/
 ```
+
+## Words
+
+- A **proxy** is a server with a name and a colour (type `fixed` in the code): one server,
+  optionally another for `http://` or `https://` sites, and a list of sites that skip it.
+- A **script** is a PAC script the user pasted (type `pac`).
+- The **mode** is what is in force: Direct, Auto, System, or one proxy or script for everything.
+  It is stored as `activeId`.
+- A **rule** belongs to Auto mode: it sends the requests that match a pattern to a proxy, a
+  script or Direct. Rules are an ordered list in the config, with one more choice for the sites
+  that match none.
 
 `lib/model.js` and `lib/pac.js` use no browser extension API. They are pure functions over plain
 data, which is why the tests can exercise them directly.
@@ -40,7 +51,7 @@ data, which is why the tests can exercise them directly.
 ```
 
 The pages never set the proxy themselves. They write settings to storage; the service worker is
-the only code that calls `proxy.settings.set`. So there is one place to read to know how a profile
+the only code that calls `proxy.settings.set`. So there is one place to read to know how a mode
 becomes a proxy configuration (`applyProxy()` and `lib/proxy.js`), and it runs the same way
 whether the change came from the popup, the options page, an import or a browser restart.
 
@@ -51,29 +62,44 @@ events that arrive together cannot interleave their reads and writes.
 
 All of it is `chrome.storage.local` (this device only) except the last line.
 
-| Key                                            | Written by          | Content                                                                 |
-| ---------------------------------------------- | ------------------- | ----------------------------------------------------------------------- |
-| `config`                                       | options page, popup | `{ version, profiles: [...] }`. Shapes are documented in `lib/model.js` |
-| `activeId`                                     | popup, options page | Id of the active profile. Missing means "System proxy"                  |
-| `applyError`, `proxyError` (`storage.session`) | service worker      | Last error, for the popup. Gone when the browser closes                 |
+| Key                                            | Written by          | Content                                                                                |
+| ---------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------- |
+| `config`                                       | options page, popup | `{ version, profiles, rules, defaultTarget }`. Shapes are documented in `lib/model.js` |
+| `activeId`                                     | popup, options page | The mode in force. Missing means "System"                                              |
+| `applyError`, `proxyError` (`storage.session`) | service worker      | Last error, for the popup. Gone when the browser closes                                |
+| `intent` (`storage.session`)                   | popup               | What the options page should open: a new proxy, or the rules                           |
 
 Nothing read from storage is used as it is. `loadAll()` passes it through `normalizeConfig()`,
-which drops unknown profile types, replaces malformed ids, bounds every string and list,
-restricts hosts to host-name characters, and points dangling rule targets at "Direct".
+which drops unknown types, replaces malformed ids, bounds every string and list, restricts hosts
+to host-name characters, and points dangling rule targets at "Direct".
 
-## Profiles
+## Modes
 
-| Type     | Becomes                                                                                    |
+| Mode     | Becomes                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------ |
-| `direct` | `{ mode: 'direct' }`                                                                       |
-| `system` | `proxy.settings.clear()`: the extension gives up control                                   |
-| `fixed`  | `{ mode: 'fixed_servers', rules }` with one server, or one per protocol, and a bypass list |
-| `pac`    | `{ mode: 'pac_script' }` with the pasted script as text, never as an address               |
-| `switch` | `{ mode: 'pac_script' }` with a script generated by `buildSwitchPac()`                     |
+| Direct   | `{ mode: 'direct' }`                                                                       |
+| System   | `proxy.settings.clear()`: the extension gives up control                                   |
+| A proxy  | `{ mode: 'fixed_servers', rules }` with one server, or one per protocol, and a bypass list |
+| A script | `{ mode: 'pac_script' }` with the pasted script as text, never as an address               |
+| Auto     | `{ mode: 'pac_script' }` with a script generated by `buildAutoPac()`                       |
+
+## Rules
+
+`compileRule()` turns a rule into a regular expression and says what it is tested against:
+
+- **Site** (`host`): the host name. `example.com` covers the site and everything under it, and
+  `*.example.com` means the same; any other `*` is matched against the whole host name. Whatever
+  is typed or pasted goes through `cleanSite()` first, which reduces an address to its host.
+- **URL wildcard** (`url`) and **URL regex** (`regex`): the address. For `https://` pages the
+  browser hands a PAC script the host only, so these can look at a path only on `http://` pages.
+
+The first rule that matches decides. When the popup adds or changes a rule for the site in the
+tab (`setRoute()`), it places it so that the choice takes effect: a new rule goes to the top,
+but below rules for more specific hosts of the same site, which keep winning.
 
 ## The generated PAC script
 
-Chrome takes one PAC script, so an auto switch profile is compiled into one. Its shape:
+The browser takes one PAC script, so the rules of Auto mode are compiled into one. Its shape:
 
 ```js
 var __libreProxy = (function () {
@@ -81,7 +107,7 @@ var __libreProxy = (function () {
     /* bypass list matching, copied from lib/pac.js */
   }
   var __lpTargets = [
-    /* one function (url, host) per profile that a rule or the default points at */
+    /* one function (url, host) per proxy or script that a rule or the last choice points at */
   ];
   var __lpRules = [
     [0, new RegExp('^(?:.*\\.)?example\\.com$', 'i'), 1], // [test the URL?, pattern, target index]
@@ -95,12 +121,12 @@ function FindProxyForURL(url, host) {
 }
 ```
 
-- Every rule is compiled to a regular expression by `compileRule()`. The rule tester in the
-  options page (`resolveSwitch()`) uses the same function, so the tester and the script cannot
-  disagree.
-- A fixed profile becomes a function that applies its bypass list and returns `"PROXY host:port"`
-  (or `HTTPS`, `SOCKS`, `SOCKS5`).
-- A PAC profile's script is embedded in its own function scope and its `FindProxyForURL` is
+- Every rule is compiled to a regular expression by `compileRule()`. The address checker in the
+  options page and the popup (`resolveAuto()`) use the same function, so what they show and what
+  the script does cannot disagree.
+- A proxy becomes a function that applies its bypass list and returns `"PROXY host:port"` (or
+  `HTTPS`, `SOCKS`, `SOCKS5`).
+- A pasted script is embedded in its own function scope and its `FindProxyForURL` is
   called. The scope keeps names apart; it is not a security boundary (see
   [THREAT-MODEL.md](THREAT-MODEL.md)).
 - User-controlled strings (patterns, hosts, bypass entries) enter the script only through
@@ -111,7 +137,7 @@ function FindProxyForURL(url, host) {
 
 | Event                              | What happens                   |
 | ---------------------------------- | ------------------------------ |
-| `runtime.onInstalled`, `onStartup` | Apply the stored profile       |
+| `runtime.onInstalled`, `onStartup` | Apply the stored mode          |
 | `storage.onChanged`                | Apply again                    |
 | `proxy.onProxyError`               | Record the error for the popup |
 
@@ -123,12 +149,15 @@ is answered by the browser's own prompt, not by LibreProxy.
 Both pages build their interface with `h()` from `lib/dom.js`; the HTML files contain only static
 structure and a module script tag.
 
-- **Options page.** Edits go into a draft. Nothing reaches storage, and so the browser's proxy
-  settings, until "Save changes" passes `validateConfig()`.
-- **Popup.** Choosing a profile writes `activeId` and closes. With an auto switch profile active
-  it also shows which rule the current tab hits and can add a host rule for it. The tab's address
-  comes through the `activeTab` permission, so it is there only when the popup was opened by a
-  click on the toolbar button; without it that part of the popup stays hidden.
+- **Options page.** A list on the left (rules by site, proxies, scripts) and one editor on the
+  right. Edits go into a draft. Nothing reaches storage, and so the browser's proxy settings,
+  until "Save changes" passes `validateConfig()`. While there is no proxy it opens on three
+  first steps.
+- **Popup.** The list of modes; choosing one writes `activeId`. Below it, the site in the
+  current tab: where it goes now and why, and one button per proxy to send it there in Auto
+  mode, which writes a rule straight to storage. The tab's address comes through the `activeTab`
+  permission, so it is there only when the popup was opened by a click on the toolbar button;
+  without it that part of the popup stays hidden.
 
 ## Types
 

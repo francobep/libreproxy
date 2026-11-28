@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LibreProxy",
   "version": "0.1.0",
-  "description": "Switch between proxy servers, PAC scripts and rule-based auto switching.",
+  "description": "Switch proxies in one click: every site, none, or a proxy chosen site by site with your own rules.",
   "homepage_url": "https://github.com/francobep/libreproxy",
   "minimum_chrome_version": "120",
   "icons": {
@@ -26,6 +26,13 @@
   "background": {
     "service_worker": "background.js",
     "type": "module"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      }
+    }
   },
   "permissions": ["activeTab", "proxy", "storage"],
   "content_security_policy": {

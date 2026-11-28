@@ -2,85 +2,177 @@
 /* Copyright (C) 2026 The LibreProxy authors */
 
 body {
-  width: 300px;
-  padding: 6px;
+  width: 340px;
+  padding: 0 0 8px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  padding: 10px 8px 6px 14px;
+}
+
+.bar h1 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
 }
 
 #warning {
-  margin-bottom: 6px;
+  margin: 0 8px 8px;
   font-size: 12.5px;
 }
 
-.profile {
+/* The list scrolls by itself when it is long, so that the part about the
+   site in the tab stays in view. */
+#modes {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 232px;
+  padding: 0 6px;
+  overflow-y: auto;
+}
+
+.mode {
+  display: grid;
+  flex: none;
+  grid-template-columns: 12px auto minmax(0, 1fr) 14px;
   gap: 10px;
+  align-items: baseline;
   width: 100%;
-  padding: 7px 10px;
+  padding: 6px 8px;
   background: none;
   border: 1px solid transparent;
   text-align: left;
 }
 
-.profile:hover:not(:disabled) {
+.mode .dot {
+  align-self: center;
+}
+
+.mode:hover:not(:disabled) {
   background: var(--panel);
   border-color: transparent;
 }
 
-.profile.active {
+.mode.active,
+.mode.active:hover:not(:disabled) {
   background: var(--panel);
   border-color: var(--line);
-  font-weight: 600;
 }
 
-.profile .name {
-  flex: 1;
+.mode .name,
+.mode .detail {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.profile .type {
-  flex: none;
+.mode .name {
+  max-width: 170px;
+}
+
+.mode.active .name {
+  font-weight: 650;
+}
+
+.mode .detail {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 400;
+  text-align: right;
+}
+
+.mode .mark {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .separator {
   height: 1px;
-  margin: 4px 0;
+  margin: 4px 8px;
   background: var(--line);
 }
 
-#site {
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--line);
+.card {
+  margin: 8px 8px 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-radius: 8px;
 }
 
-.site-title {
+.card p {
+  margin: 0 0 8px;
+}
+
+.site-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.site-head .host {
   overflow: hidden;
-  font-weight: 600;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.site-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.site-row button {
-  grid-column: 1 / -1;
-}
-
-footer {
+.route {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.route .to {
+  flex: none;
+  font-weight: 600;
+}
+
+.route .why {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+
+.chooser select {
+  max-width: 190px;
+  padding: 2px 6px;
+}
+
+.chooser .scope {
+  font-weight: 600;
+}
+
+.chips {
   margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+}
+
+.site-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.site-foot .hint {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.site-foot .quiet {
+  margin-left: auto;
 }

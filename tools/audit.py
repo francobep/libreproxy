@@ -54,6 +54,7 @@ POLICY = {
         "storage.session.get",
         "storage.session.set",
         "tabs.query",
+        "tabs.reload",
     ],
     # Files allowed to make a network request: none. The content security
     # policy above has no connect-src, so the browser would refuse one anyway.
