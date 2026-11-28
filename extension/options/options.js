@@ -64,6 +64,7 @@ const START = 'start';
 
 let draft = normalizeConfig(null);
 let savedJson = JSON.stringify(draft); // what we last read from or wrote to storage
+/** @type {string} */
 let activeId = SYSTEM_PROFILE.id; // the mode in force
 // What the main panel shows: the first steps, the rules of Auto mode
 // ("auto"), or one proxy or script (its id).

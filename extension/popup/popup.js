@@ -32,7 +32,8 @@ import { loadAll } from '../lib/store.js';
  */
 
 let config = normalizeConfig(null); // replaced by main() before anything is drawn
-let activeId = SYSTEM_PROFILE.id;
+/** @type {string} */
+let activeId = SYSTEM_PROFILE.id; // the mode in force
 /**
  * The current tab, when it shows a web page whose address we may read.
  *
