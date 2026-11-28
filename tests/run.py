@@ -171,7 +171,8 @@ class Env:
 
     def goes(self, url: str, wanted: str, name: str) -> None:
         """Checks that a request for `url` is answered by the server whose reply starts with `wanted`."""
-        got = eventually(lambda: fetch_text(self.probe, url), lambda text: text.startswith(wanted))
+        # Each attempt gives up early: one sent before a profile change took effect may never be answered.
+        got = eventually(lambda: fetch_text(self.probe, url, timeout_ms=2000), lambda text: text.startswith(wanted))
         check(name, got.startswith(wanted), f"{url} answered {got!r}, wanted it to start with {wanted!r}")
 
     def stored_config(self):
@@ -239,6 +240,7 @@ def fixed_servers(t: Env) -> None:
     )
 
     t.activate("direct")
+    page.wait("chrome.proxy.settings.get({}).then(d => d.value.mode === 'direct')")
     t.goes(f"http://anything.test:{web}/seven", "ORIGIN|", "Direct bypasses every proxy")
 
     t.activate("fa")

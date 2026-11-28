@@ -356,13 +356,9 @@ def start_socks5(name: str, log: list) -> socketserver.ThreadingTCPServer:
                 pass
             log.append((name, "SOCKS5", f"{host}:{port}"))
             body = f"{name}|{host}:{port}".encode()
-            self.wfile.write(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\n"
-                b"Connection: close\r\nContent-Length: "
-                + str(len(body)).encode()
-                + b"\r\n\r\n"
-                + body
-            )
+            head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\n"
+            head += b"Connection: close\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n"
+            self.wfile.write(head + body)
 
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Socks)
