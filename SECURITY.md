@@ -23,17 +23,18 @@ Only the latest release gets fixes. There are no maintenance branches.
 
 In scope, for example:
 
-- a web page, PAC script, proxy or imported file making the extension run code, leak saved
-  passwords or other settings, or change the active profile;
-- saved credentials being sent anywhere but the proxy they were saved for;
+- a web page, PAC script, proxy or imported file making the extension run code, leak your
+  settings, or change the active profile;
+- the extension storing or sending a proxy login, or learning the address of a tab other than the
+  one you clicked its toolbar button on;
 - a way around one of the promises in [README.md](README.md) or a check in
   [`tools/audit.py`](tools/audit.py);
 - a release archive that does not match its tag.
 
 Known and documented, so not vulnerabilities on their own (see
-[docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)): passwords are stored unencrypted in the browser
-profile; a PAC script you add is trusted with your traffic; a proxy sees the traffic sent
-through it; someone with access to your browser profile can read your settings.
+[docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)): a PAC script you add is trusted with your traffic;
+a proxy sees the traffic sent through it; someone with access to your browser profile can read
+your settings, which are stored as plain text.
 
 ## How the project protects itself
 

@@ -344,32 +344,8 @@ function serverCells(label, server, onOverride) {
     },
     choices,
   );
-  /**
-   * @param {'username' | 'password'} key
-   * @param {'text' | 'password'} type
-   * @param {string} placeholder
-   */
-  const credential = (key, type, placeholder) =>
-    h('input', {
-      type,
-      value: server[key],
-      placeholder,
-      autocomplete: 'off',
-      'aria-label': `${label}: ${placeholder.toLowerCase()}`,
-      oninput: (event) => {
-        server[key] = event.currentTarget.value;
-        touch();
-      },
-    });
 
-  return [
-    title,
-    scheme,
-    host,
-    port,
-    credential('username', 'text', 'Username'),
-    credential('password', 'password', 'Password'),
-  ];
+  return [title, scheme, host, port];
 }
 
 /**
@@ -391,9 +367,7 @@ function fixedEditor(profile) {
     h(
       'div',
       { class: 'servers' },
-      ['', 'Protocol', 'Host', 'Port', 'Username', 'Password'].map((label) =>
-        h('div', { class: 'head' }, label),
-      ),
+      ['', 'Protocol', 'Host', 'Port'].map((label) => h('div', { class: 'head' }, label)),
       serverCells('Default', profile.proxy, null),
       serverCells('http:// sites', profile.overrides.http, override('http')),
       serverCells('https:// sites', profile.overrides.https, override('https')),
@@ -401,8 +375,8 @@ function fixedEditor(profile) {
     h(
       'p',
       { class: 'hint' },
-      'The browser only sends a username and password to HTTP and HTTPS proxies. SOCKS proxies ' +
-        'must work without them. Saved passwords are stored unencrypted on this device.',
+      'LibreProxy does not save proxy usernames or passwords. If an HTTP or HTTPS proxy asks for ' +
+        'a login, the browser asks you with its own prompt. SOCKS proxies must work without one.',
     ),
     h('h2', null, 'Bypass list'),
     h('textarea', {

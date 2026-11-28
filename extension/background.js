@@ -2,21 +2,17 @@
 // Copyright (C) 2026 The LibreProxy authors
 //
 // Service worker. It owns everything that has to happen without a page open:
-// applying the active profile, answering proxy authentication challenges and
-// painting the toolbar icon.
+// applying the active profile and painting the toolbar icon.
 //
-// The extension makes no network request of its own, here or anywhere else.
-// This file holds the only place where saved credentials leave storage
-// (onAuthRequired).
+// The extension makes no network request of its own, here or anywhere else,
+// and it sees none: it registers no request listener. When a proxy asks for a
+// login, the browser handles that with its own prompt; LibreProxy holds no
+// username or password to answer with.
 
-import { findProfile } from './lib/model.js';
 import { buildProxyConfig } from './lib/proxy.js';
 import { loadAll } from './lib/store.js';
 
-/**
- * @typedef {import('./lib/model.js').Profile} Profile
- * @typedef {import('./lib/model.js').Server} Server
- */
+/** @typedef {import('./lib/model.js').Profile} Profile */
 
 /**
  * @param {unknown} error
@@ -96,56 +92,6 @@ async function paintAction(profile) {
   await chrome.action.setTitle({ title: `LibreProxy: ${profile.name}` });
 }
 
-// ------------------------------------------------------- proxy authentication
-
-// Requests we already answered. A second challenge for the same request means
-// the stored credentials were rejected; answering again would loop forever,
-// so we step aside and let the browser ask.
-/** @type {Set<string>} */
-const answered = new Set();
-
-/**
- * @param {Profile | null} profile
- * @returns {Server[]}
- */
-function serversOf(profile) {
-  if (profile?.type !== 'fixed') return [];
-  const { http, https } = profile.overrides;
-  return [profile.proxy, ...(http ? [http] : []), ...(https ? [https] : [])];
-}
-
-/**
- * The saved username and password for the proxy that is asking, if any.
- *
- * @param {{ host: string, port: number }} challenger
- * @returns {Promise<{ username: string, password: string } | null>}
- */
-async function findCredentials(challenger) {
-  const { config, active } = await loadAll();
-  const host = String(challenger.host)
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '');
-
-  // Servers of the active profile win over servers of any other profile.
-  /** @type {Server[]} */
-  const candidates = [];
-  if (active.type === 'switch') {
-    const ids = active.rules.filter((rule) => rule.enabled).map((rule) => rule.target);
-    for (const id of [...ids, active.defaultTarget]) {
-      candidates.push(...serversOf(findProfile(config, id)));
-    }
-  } else {
-    candidates.push(...serversOf(active));
-  }
-  for (const profile of config.profiles) candidates.push(...serversOf(profile));
-
-  // Credentials only ever go to the exact host and port they were saved for.
-  const match = candidates.find(
-    (server) => server.username && server.host === host && server.port === challenger.port,
-  );
-  return match ? { username: match.username, password: match.password } : null;
-}
-
 // ------------------------------------------------------------------- events
 // Listeners are registered synchronously so that events can wake the worker.
 
@@ -161,26 +107,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.config || changes.activeId) void serial(applyProxy);
 });
-
-chrome.webRequest.onAuthRequired.addListener(
-  (details, respond) => {
-    if (!respond) return undefined;
-    // Only proxies are answered, never web sites, and each request only once.
-    if (!details.isProxy || answered.has(details.requestId)) {
-      respond({});
-      return undefined;
-    }
-    if (answered.size > 500) answered.clear();
-    answered.add(details.requestId);
-    findCredentials(details.challenger).then(
-      (authCredentials) => respond(authCredentials ? { authCredentials } : {}),
-      () => respond({}),
-    );
-    return undefined;
-  },
-  { urls: ['<all_urls>'] },
-  ['asyncBlocking'],
-);
 
 chrome.proxy.onProxyError.addListener((details) => {
   void chrome.storage.session.set({

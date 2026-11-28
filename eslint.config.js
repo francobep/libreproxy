@@ -82,7 +82,7 @@ export default [
         {
           selector:
             "MemberExpression[object.object.name='chrome'][object.property.name='storage'][property.name='sync']",
-          message: 'Settings can hold passwords: they stay on this device.',
+          message: 'Settings stay on this device.',
         },
         {
           selector: 'ImportExpression',

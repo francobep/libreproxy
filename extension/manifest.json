@@ -27,8 +27,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": ["activeTab", "proxy", "storage"],
   "content_security_policy": {
     "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
   }

@@ -8,7 +8,7 @@ be taken on trust.
 
 1. **Where your traffic goes.** The extension sets the browser's proxy. Whoever controls that
    setting can route your traffic through a machine of their choice.
-2. **Saved proxy credentials.** Usernames and passwords for HTTP and HTTPS proxies.
+2. **What you browse.** The address of a tab or of a request says where you go.
 3. **Your configuration.** Rule patterns and proxy host names say something about the sites and
    networks you use.
 4. **The code itself.** What is installed must be what is published here.
@@ -23,7 +23,7 @@ The extension treats all of these as untrusted:
 | A backup file being imported | `readBackup()` in `options/options.js`          | Size limit, `normalizeConfig()`, `validateConfig()`                              |
 | What you type                | The options page and the popup                  | `validateConfig()` before anything is saved                                      |
 | A PAC script                 | Pasted in the options page, or in a backup file | Size limit; must define `FindProxyForURL`; run only by the browser's PAC sandbox |
-| A proxy's login challenge    | `webRequest.onAuthRequired`                     | Must be a proxy challenge from a saved host and port                             |
+| The current tab's address    | `tabs.query` in the popup, after your click     | Parsed as a URL; anything but `http:` and `https:` is ignored                    |
 
 Web pages are not on this list because they have no way in: there are no content scripts, no
 web-accessible resources and no message listener of any kind. Neither is the network: the
@@ -55,14 +55,33 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
   rule pattern cannot inject code into the generated PAC script" and "untrusted settings are
   normalised"; the linter and audit rules against `innerHTML`, `eval` and friends.
 
-### Saved credentials are sent to the wrong party
+### A proxy login is stored or sent where it should not be
 
-- **Defence:** `findCredentials()` answers only challenges that the browser marks as coming from a
-  proxy, only when a saved server has exactly that host and port, and only once per request (a
-  second challenge means the password was wrong, and the browser's own prompt takes over). Web
-  sites asking for a login never get an answer from LibreProxy.
-- **Checked by:** tests "stored credentials answer the proxy's 407 challenge" and "a proxy we hold
-  no credentials for is left to the browser's own prompt".
+- **Defence:** LibreProxy holds no login and has no way to send one. A server is a protocol, a
+  host and a port: `normalizeServer()` in [`lib/model.js`](../extension/lib/model.js) keeps nothing
+  else from stored settings or an imported file, and no page has a field for a username or a
+  password. The extension has no `webRequest` permission and registers no request listener, so it
+  cannot see or answer a login challenge. When a proxy asks for a login, the browser asks you with
+  its own prompt.
+- **Checked by:** the audit ("no code or page holds, asks for or sends a username or password",
+  "no request is observed, changed or answered", the pinned permissions); tests "a proxy that asks
+  for a login gets no answer from the extension: the request does not go through", "...and no
+  login is sent to it, not even one left in the stored settings", "the browser itself asks for
+  that proxy's login", "a login in an imported file is dropped, not stored" and "a server keeps
+  its protocol, host and port only: a username or password is dropped".
+- **Limit:** what the browser does with a login you give it is the browser's business, not
+  LibreProxy's.
+
+### The extension learns what you browse
+
+- **Defence:** LibreProxy has access to no site: no host permission, no `tabs` permission, no
+  content scripts and no request listener. The one thing it can learn is the address of the tab
+  you are on when you click its toolbar button, which the browser lends through `activeTab` and
+  the popup uses to suggest a rule. It is not stored unless you add the rule.
+- **Checked by:** the audit (permissions are exactly `activeTab`, `proxy` and `storage`, with no
+  host permission); tests "the extension cannot read a tab's address on its own", "a click on the
+  toolbar button lends the popup the tab's address" and "the click lent that one tab only:
+  another tab's address stays out of reach".
 
 ### Data is sent somewhere without your knowledge
 
@@ -73,7 +92,6 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 - **Checked by:** the linter and the audit (no `fetch`, `XMLHttpRequest`, `WebSocket`,
   `sendBeacon`, `storage.sync`, and so on; the policy text is pinned); tests "the extension's
   pages cannot make network requests" and "the service worker cannot make network requests".
-- **Limit:** a saved login is sent to the proxy that asks for it (see above).
 
 ### Importing a file changes where traffic goes
 
@@ -113,11 +131,13 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 
 These are real, and worth knowing before you rely on LibreProxy.
 
-- **Passwords are stored unencrypted.** Browsers give extensions no secret store, so proxy
-  passwords sit in the extension's local storage and in exported backups as plain text. Anyone who
-  can read your browser profile, or a backup file, can read them.
+- **No automatic proxy login.** LibreProxy stores no login, so it cannot log in to a proxy for
+  you. The browser's own prompt asks instead.
+- **Settings are stored as plain text.** Profiles sit in the extension's local storage and in
+  exported backups unencrypted. They hold proxy addresses, rules and scripts, and no passwords, but
+  anyone who can read your browser profile or a backup file can read them.
 - **A PAC script is trusted.** A PAC script is a program that you choose to run. The browser runs
-  it in its own PAC sandbox, away from the extension's pages, storage and saved passwords. Inside
+  it in its own PAC sandbox, away from the extension's pages and storage. Inside
   that sandbox it sees the host of every request it is asked about (the full address for plain
   `http://`) and can leak what it sees, for example through DNS lookups. When a PAC profile is the
   target of an auto switch rule, its script is embedded in the generated script and shares that
@@ -126,11 +146,9 @@ These are real, and worth knowing before you rely on LibreProxy.
 - **The proxy sees your traffic.** That is what a proxy is: it sees every plain `http://` request
   and the host name of every `https://` one. LibreProxy chooses the proxy; it cannot make it
   trustworthy.
-- **Broad permissions.** Access to all sites and `webRequest` are needed for proxy logins (see
-  [PERMISSIONS.md](PERMISSIONS.md)), and would allow more than LibreProxy does. What keeps that in
-  check is the pinned API list, not the browser.
-- **A credential can be reused across profiles.** If the active profile has no login for a proxy
-  that asks for one, a login saved in another profile for the same host and port is used.
+- **The `proxy` permission is broad by nature.** An extension that has it can route all of the
+  browser's traffic. That LibreProxy only applies the profile you pick is a property of its code,
+  which is why the code is short and pinned by the audit; the browser does not enforce it.
 - **Slow rules.** A regular expression rule that backtracks badly can make the browser slow to
   pick a proxy. Rules come from you or from a backup you chose to import.
 - **Out of scope:** malware or another person with access to your browser profile, another

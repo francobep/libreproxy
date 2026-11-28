@@ -22,33 +22,35 @@ Lets an extension keep data in the browser profile.
 
 - **Used for:** your profiles and the active profile (`storage.local`); the last error to show
   in the popup (`storage.session`, cleared when the browser closes).
-- **Not used:** `storage.sync`. Settings can hold proxy passwords, so they are never synced to an
-  account. The linter and the audit reject any use of it.
+- **Not used:** `storage.sync`. Settings stay on this device and are never synced to an account.
+  The linter and the audit reject any use of it.
 
-### `webRequest` and `webRequestAuthProvider`
+### `activeTab`
 
-Together they let an extension answer HTTP authentication challenges.
+Lends an extension the tab you are looking at when you invoke the extension, here by clicking its
+toolbar button. The loan ends when that tab moves to another site or closes. It shows no warning
+when the extension is installed.
 
-- **Used for:** one listener, `webRequest.onAuthRequired`. When a _proxy_ asks for a login,
-  LibreProxy answers with the username and password saved for that exact host and port.
-  Challenges from web sites are passed through untouched.
-- **What this permission would also allow:** with access to all sites, `webRequest` can observe
-  the address and headers of every request. LibreProxy registers no other `webRequest` listener.
-  This is the most important thing for a reviewer to confirm, and the audit pins it: the only
-  allowed call is `webRequest.onAuthRequired.addListener`.
+- **Used for:** one call, `tabs.query`, in the popup. While an auto switch profile is active the
+  popup reads the address of the current tab to show which rule applies to it and to suggest a
+  new rule for that site.
+- **What this permission would also allow:** during the loan, an extension that also had the
+  `scripting` permission could run code in that tab. LibreProxy does not ask for `scripting`, has
+  no content scripts, and the audit rejects any use of that API.
+- **Without the click there is nothing:** opened any other way, the popup gets no address and
+  leaves the rule suggestion out. The tests check all three cases: no address before the click,
+  the address after it, and no address for a different tab.
 
-### Access to all sites (`<all_urls>`)
+## What LibreProxy does not ask for
 
-- **Needed because:**
-  1. the browser only delivers a proxy's login challenge to an extension that has access to the
-     site being requested, and a proxy can challenge on any request;
-  2. the popup reads the address of the current tab to suggest a rule for it.
-- **Not used for:** reading or changing pages. LibreProxy has no content scripts and does not ask
-  for the `scripting`, `tabs`, `cookies`, `history` or `debugger` permissions, so it cannot inject
-  code into a page or read its content.
-- **Not used for:** network requests. Access to a site would let an extension fetch from it;
-  LibreProxy's content security policy has no `connect-src`, so the browser refuses any connection
-  from its pages and its service worker.
+- **Access to sites.** There is no host permission, so the extension cannot read or change a
+  page, cannot fetch from a site, and cannot see a tab's address on its own. The audit fails if
+  the manifest gains one.
+- **`webRequest` or `declarativeNetRequest`.** LibreProxy sees no request and answers no login
+  challenge. When a proxy asks for a login, the browser asks you with its own prompt; LibreProxy
+  stores no username or password. The audit rejects any use of these APIs.
+- **`tabs`, `scripting`, `cookies`, `history`, `debugger`.** Nothing in LibreProxy reads your
+  browsing.
 
 ## Every browser API call
 
@@ -63,7 +65,6 @@ in [`tools/audit.py`](../tools/audit.py).
 | `storage.local.get`, `storage.local.set`     | all                     | Profiles, active profile                                |
 | `storage.session.get`, `storage.session.set` | service worker, popup   | Last error, kept only until the browser closes          |
 | `storage.onChanged.addListener`              | service worker, options | React to a change made in another part of the extension |
-| `webRequest.onAuthRequired.addListener`      | service worker          | Answer a proxy's login challenge                        |
 | `action.setIcon`, `action.setTitle`          | service worker          | Toolbar icon in the active profile's colour             |
 | `tabs.query`                                 | popup                   | Address of the current tab, to suggest a rule           |
 | `runtime.onInstalled`, `runtime.onStartup`   | service worker          | Apply the stored profile when the browser starts        |

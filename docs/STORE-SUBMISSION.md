@@ -31,10 +31,11 @@ All of these are met. The ones marked "audit" or "tests" are enforced by CI.
   1.1.2). The interface says "the browser".
 - **A zip with `manifest.json` at its root.** That is what `tools/package.py` builds. Upload the
   archive from the release page, not a new one (see [RELEASING.md](RELEASING.md)).
-- **A published privacy policy.** [PRIVACY.md](../PRIVACY.md). Required by both stores because
-  the extension handles authentication information, even though it never leaves the device.
-- **Minimum browser version 120.** The proxy login feature needs the `webRequestAuthProvider`
-  permission. It is tested in current Chrome and Edge; versions before 120 are untested.
+- **A published privacy policy.** [PRIVACY.md](../PRIVACY.md). The popup reads the address of
+  the current tab, and Chrome's user data FAQ (questions 3 and 14) asks for disclosure and a
+  policy even when data is only processed on the device.
+- **Minimum browser version 120.** It is tested in current Chrome and Edge; versions before 120
+  are untested.
 
 ## What to enter in the forms
 
@@ -45,11 +46,10 @@ user defines: proxy servers, PAC scripts and per-site rules."
 
 - `proxy`: sets the browser's proxy to the profile the user picks.
 - `storage`: keeps the user's profiles on the device.
-- `webRequest`, `webRequestAuthProvider`: answers a proxy's login challenge with the username
-  and password the user saved for that proxy. No other request event is observed.
-- Host permission (all sites): a proxy can ask for a login on a request to any site; the popup
-  reads the current tab's address to suggest a rule for it. No page content is read or changed,
-  and the extension makes no network request.
+- `activeTab`: when the user clicks the toolbar button while an auto switch profile is active,
+  the popup reads the address of that tab to show which rule applies and to suggest a rule for the
+  site. No page content is read or changed.
+- Host permissions: none are requested.
 
 **Remote code.** "No, I am not using remote code." Nothing the extension runs or hands to the
 browser comes from the network. Mention in the notes for reviewers that a PAC profile holds a
@@ -57,10 +57,12 @@ script the user pastes, and that an auto switch profile is turned into a PAC scr
 from the user's own rules; both go to the browser's proxy API, which runs PAC scripts in its own
 sandbox.
 
-**Data use.** The extension handles authentication information (saved proxy logins) and reads
-the address of the current tab when the popup is opened. Neither is transmitted, sold or used for
-anything but the feature. Declare them rather than answer "no data": the stores count data that
-is only stored locally.
+**Data use.** The extension reads the address of the current tab when the user opens the popup
+("web browsing activity" in the words of Chrome's policy). It is used on the device to suggest a
+rule, kept only if the user adds that rule, and never transmitted, sold or used for anything
+else. Declare it rather than answer "no data": Chrome's user data FAQ says data that is only
+processed on the device must be disclosed too. The extension handles no authentication
+information.
 
 **Privacy policy URL.** `https://github.com/francobep/libreproxy/blob/main/PRIVACY.md`
 
@@ -70,7 +72,8 @@ the Edge listing, and do not use other extensions' names in either.
 
 **Notes for reviewers.** How to test without a proxy of their own: create a "Proxy server"
 profile pointing at any HTTP proxy, pick it in the popup, load a page; pick "System proxy" to
-undo. A login is only needed if their proxy asks for one.
+undo. If their proxy asks for a login, the browser asks for it with its own prompt; the
+extension has no field for one.
 
 **Images** (not in this repository yet). Chrome: at least one screenshot of 1280x800 or 640x400.
 Edge: a square logo (300x300 recommended) and screenshots of 1280x800 or 640x480.
@@ -86,16 +89,22 @@ no way to download a PAC script and never gives the browser an address to downlo
 Someone who uses a script published at an address copies its text into the profile. Please do not
 propose bringing the download back without a written answer from both stores.
 
-## Open question
+**No proxy login is stored.** The stores have rules for stored credentials, as read on
+2026-11-28:
 
-This is not settled by the published policies. It needs a decision by the publisher.
+- Chrome Web Store program policies: "Keep authentication information secure."
+- Chrome's user data FAQ, question 9: "Extensions must transmit user data over a secure connection
+  (e.g. HTTPS, WSS) and stored at rest using a strong encryption method such as RSA or AES."
+- Edge Add-ons policy 1.2: extensions "must keep authentication information secure." Policy
+  1.5.5: "Your extension must only use modern and secure cryptography methods to collect, store,
+  or transmit personal information."
 
-**Must saved proxy passwords be encrypted at rest?** The Chrome policy says to handle
-authentication information securely; its FAQ goes further and says user data must be stored with
-strong encryption, and the Edge policy asks for secure cryptography when storing personal
-information. LibreProxy stores passwords in the extension's local storage unencrypted, like other
-proxy switchers, because an extension has nowhere to keep a key that the same storage does not
-expose. This is documented in the README and in the options page. If a store insists, the options
-are encryption with a key the user types at each start, or encryption with a non-exportable key
-kept by the browser (which raises the bar but does not protect against someone who controls the
-browser profile).
+None of them says where an encryption key may be kept. Encrypting saved proxy passwords with a
+key kept in the same browser profile would have met the letter of these rules without protecting
+much, and a passphrase typed at every browser start is a lot to ask for a proxy login. Rather
+than depend on an interpretation, LibreProxy stores no username or password at all, so there is
+nothing to encrypt: a proxy server is a protocol, a host and a port, a login found in an imported
+file is dropped, and when a proxy asks for a login the browser asks the user with its own prompt.
+This also removed the `webRequest` and `webRequestAuthProvider` permissions and the access to all
+sites that answering a login challenge needed. Please do not propose saving proxy logins again
+without a design that clearly meets the rules above.

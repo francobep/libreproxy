@@ -65,6 +65,7 @@ class Browser:
         # seen in any attached target. A clean run leaves this empty.
         self.problems: list[str] = []
         self._labels: dict[str, str] = {}
+        self._logins: dict[str, tuple[list, dict]] = {}  # see answer_logins()
         self._condition = threading.Condition()
         self._closed = False
         threading.Thread(target=self._read_loop, daemon=True).start()
@@ -106,10 +107,18 @@ class Browser:
     def _on_event(self, message: dict) -> None:
         method = message.get("method")
         params = message.get("params", {})
-        where = self._labels.get(message.get("sessionId", ""), "?")
+        session = message.get("sessionId", "")
+        where = self._labels.get(session, "?")
         if method == "Page.javascriptDialogOpening":
             # e.g. the "unsaved changes" prompt; never block on it.
-            self._post("Page.handleJavaScriptDialog", {"accept": True}, message.get("sessionId"))
+            self._post("Page.handleJavaScriptDialog", {"accept": True}, session)
+        elif method == "Fetch.requestPaused":
+            self._post("Fetch.continueRequest", {"requestId": params["requestId"]}, session)
+        elif method == "Fetch.authRequired" and session in self._logins:
+            asked, answer = self._logins[session]
+            asked.append(params.get("authChallenge", {}))
+            reply = {"requestId": params["requestId"], "authChallengeResponse": answer}
+            self._post("Fetch.continueWithAuth", reply, session)
         elif method == "Runtime.exceptionThrown":
             details = params.get("exceptionDetails", {})
             text = details.get("exception", {}).get("description") or details.get("text")
@@ -164,6 +173,18 @@ class Browser:
     def targets(self) -> list[dict]:
         return self.send("Target.getTargets")["targetInfos"]
 
+    def click_action(self, extension: str, url_suffix: str) -> None:
+        """Does what a click on the extension's toolbar button does, with the tab showing that address in front.
+
+        Unlike chrome.action.openPopup(), this counts as the user invoking the
+        extension, so the browser grants "activeTab" for that tab.
+        """
+        tabs = self.send("Target.getTargets", {"filter": [{"type": "tab"}]})["targetInfos"]
+        found = [info["targetId"] for info in tabs if info["url"].endswith(url_suffix)]
+        if len(found) != 1:
+            raise CdpError(f"{len(found)} tabs end in {url_suffix}, wanted exactly one")
+        self.send("Extensions.triggerAction", {"id": extension, "targetId": found[0]})
+
     def attach(self, url_suffix: str, kind: str = "page", timeout: float = 10) -> Page:
         """Attaches to a target the browser opened itself (service worker, toolbar popup)."""
         deadline = time.monotonic() + timeout
@@ -173,6 +194,22 @@ class Browser:
                     return Page(self, info["targetId"], is_page=kind == "page", label=url_suffix)
             time.sleep(0.1)
         raise CdpError(f"no {kind} target ending in {url_suffix}")
+
+    def answer_logins(self, page: Page, username: str, password: str) -> list[dict]:
+        """Stands in for the person at the browser's login prompt, which headless cannot show.
+
+        Every login the browser asks for on behalf of `page` is answered with
+        these credentials. The returned list collects what asked for each one.
+        """
+        asked: list[dict] = []
+        answer = {"response": "ProvideCredentials", "username": username, "password": password}
+        self._logins[page.session] = (asked, answer)
+        self.send("Fetch.enable", {"handleAuthRequests": True}, page.session)
+        return asked
+
+    def stop_answering_logins(self, page: Page) -> None:
+        self.send("Fetch.disable", session=page.session)
+        self._logins.pop(page.session, None)
 
     def close(self) -> None:
         try:
@@ -312,12 +349,17 @@ def _serve(handler) -> ThreadingHTTPServer:
 
 def start_proxy(name: str, log: list, credentials: str | None = None) -> ThreadingHTTPServer:
     """An HTTP proxy that never forwards: it answers "<name>|<requested URL>"
-    itself, so a test can tell which proxy a request went through."""
+    itself, so a test can tell which proxy a request went through.
+
+    With `credentials` it asks for that login first, and logs every request it
+    turns away as (name, "DENIED", the Proxy-Authorization header it came with)."""
     expected = "Basic " + base64.b64encode(credentials.encode()).decode() if credentials else None
 
     class Proxy(_Quiet):
         def do_GET(self) -> None:
-            if expected and self.headers.get("Proxy-Authorization") != expected:
+            offered = self.headers.get("Proxy-Authorization")
+            if expected and offered != expected:
+                log.append((name, "DENIED", offered))
                 self.reply(407, b"", [("Proxy-Authenticate", 'Basic realm="test"')])
                 return
             log.append((name, self.command, self.path))

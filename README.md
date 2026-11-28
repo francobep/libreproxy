@@ -14,7 +14,7 @@ that pick a proxy per site. It is free software, has no dependencies and no buil
 ## What it does
 
 - **Proxy server** profiles: HTTP, HTTPS, SOCKS4 or SOCKS5; optionally a different server for
-  `http://` and `https://` sites; a bypass list; a username and password for HTTP and HTTPS proxies.
+  `http://` and `https://` sites; a bypass list.
 - **PAC script** profiles: paste a script that picks the proxy. LibreProxy never downloads one.
 - **Auto switch** profiles: an ordered list of rules (host wildcard, URL wildcard, URL regular
   expression) that each pick a profile, plus a default. The options page can try a URL against
@@ -27,19 +27,20 @@ Until you pick a profile, LibreProxy leaves the browser's proxy settings alone.
 
 ## Why you can check it yourself
 
-A proxy switcher decides where all of your traffic goes and may hold proxy passwords. This one is
-built so that you do not have to take anyone's word for what it does.
+A proxy switcher decides where all of your traffic goes. This one is built so that you do not
+have to take anyone's word for what it does.
 
-| What we say                                                                                       | What holds us to it                                                                                                                            |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| What you read is what runs: no bundler, no minifier, no third-party code.                         | Releases are `extension/` zipped as it is. [`tools/verify.py`](tools/verify.py) compares any copy, even an installed one, with the source.     |
-| It makes no network request, ever.                                                                | There is no `fetch` in the code and the content security policy allows no connection, so the browser itself would refuse one. The tests try.   |
-| No telemetry, no analytics, no account. Settings never leave the device.                          | There is no code for it, and [`tools/audit.py`](tools/audit.py) rejects every network channel and synced storage.                              |
-| Web pages cannot talk to it or load its files.                                                    | No content scripts, no web-accessible resources, no listener for outside messages. The audit rejects a manifest that adds one.                 |
-| It cannot run code from a string, or turn a string into HTML.                                     | A strict content security policy and Trusted Types make the browser itself refuse. The tests try, and check that it does.                      |
-| A saved password is only ever sent to the proxy it was saved for.                                 | [`findCredentials()`](extension/background.js) matches the exact host and port of a proxy challenge. The tests run it against real proxies.    |
-| It uses 16 browser API calls, and they are listed.                                                | The list is in [`tools/audit.py`](tools/audit.py). A new API, a new permission or a wider policy fails CI until the list is changed in review. |
-| Every release can be rebuilt by anyone, bit for bit, and is signed by the workflow that built it. | [`tools/package.py`](tools/package.py) is deterministic; releases carry a checksum and a build provenance attestation.                         |
+| What we say                                                                                       | What holds us to it                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What you read is what runs: no bundler, no minifier, no third-party code.                         | Releases are `extension/` zipped as it is. [`tools/verify.py`](tools/verify.py) compares any copy, even an installed one, with the source.              |
+| It makes no network request, ever.                                                                | There is no `fetch` in the code and the content security policy allows no connection, so the browser itself would refuse one. The tests try.            |
+| No telemetry, no analytics, no account. Settings never leave the device.                          | There is no code for it, and [`tools/audit.py`](tools/audit.py) rejects every network channel and synced storage.                                       |
+| Web pages cannot talk to it or load its files.                                                    | No content scripts, no web-accessible resources, no listener for outside messages. The audit rejects a manifest that adds one.                          |
+| It cannot run code from a string, or turn a string into HTML.                                     | A strict content security policy and Trusted Types make the browser itself refuse. The tests try, and check that it does.                               |
+| It stores no username or password, and sends none.                                                | A server is a protocol, a host and a port ([`normalizeServer()`](extension/lib/model.js) drops the rest). The tests use a proxy that asks for a login.  |
+| It has access to no site, and sees no request.                                                    | No host permission and no request listener; the audit rejects both. The tests check that only your click on the toolbar button reveals a tab's address. |
+| It uses 15 browser API calls, and they are listed.                                                | The list is in [`tools/audit.py`](tools/audit.py). A new API, a new permission or a wider policy fails CI until the list is changed in review.          |
+| Every release can be rebuilt by anyone, bit for bit, and is signed by the workflow that built it. | [`tools/package.py`](tools/package.py) is deterministic; releases carry a checksum and a build provenance attestation.                                  |
 
 If you want to review the code, start with [docs/AUDIT.md](docs/AUDIT.md): it gives a reading
 order, says where each sensitive thing lives, and shows how to verify a release. The limits of
@@ -56,28 +57,26 @@ It needs Chrome or Edge 120 or newer.
 
 ## Permissions
 
-| Permission                             | Why it is needed                                                                                                        |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `proxy`                                | To set the browser's proxy. This is the whole point.                                                                    |
-| `storage`                              | To keep your profiles, on this device only.                                                                             |
-| `webRequest`, `webRequestAuthProvider` | To answer a proxy's login challenge with the username and password you saved for it.                                    |
-| Access to all sites (`<all_urls>`)     | A proxy can ask for a login on a request to any site. The popup also reads the current tab's address to suggest a rule. |
+| Permission  | Why it is needed                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| `proxy`     | To set the browser's proxy. This is the whole point.                                                              |
+| `storage`   | To keep your profiles, on this device only.                                                                       |
+| `activeTab` | So that the popup can read the address of the current tab, after you click the toolbar button, to suggest a rule. |
 
-[docs/PERMISSIONS.md](docs/PERMISSIONS.md) says exactly what each one is used for, and what it
-would allow that LibreProxy does not do.
+LibreProxy asks for access to no site. [docs/PERMISSIONS.md](docs/PERMISSIONS.md) says exactly
+what each permission is used for, and what it would allow that LibreProxy does not do.
 
 ## Good to know
 
-- **Passwords are stored unencrypted.** Browsers give extensions no secret store. Proxy passwords
-  sit in the extension's local storage and appear as plain text in exported backups.
+- **Proxy logins are left to the browser.** LibreProxy stores no username or password. When an
+  HTTP or HTTPS proxy asks for a login, the browser asks you for it with its own prompt, and
+  LibreProxy takes no part in that. Chrome does not send a username and password to SOCKS proxies.
 - **A PAC script is a program.** While a PAC profile is in use, on its own or as the target of an
   auto switch rule, it chooses the proxy for your requests and sees the address of each one. Only
   paste scripts from a source you trust. LibreProxy never downloads a script, so one cannot change
   unless you paste a new version.
 - **Rules see less on secure sites.** For `https://` pages Chrome shows a PAC script only
   `https://host/`, never the path, so URL rules cannot match on paths there.
-- **Logins work for HTTP and HTTPS proxies only.** Chrome does not send a username and password to
-  SOCKS proxies.
 
 ## Development
 

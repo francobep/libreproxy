@@ -113,6 +113,11 @@ export function suggestPattern(hostname) {
  * With an auto switch profile active: show where this tab goes and offer a
  * rule for it.
  *
+ * The tab's address is only there after a click on the toolbar button: the
+ * extension has no access to sites, and the "activeTab" permission lends it
+ * the current tab for as long as that tab stays on the same site. Without
+ * the address this part of the popup simply stays hidden.
+ *
  * @param {Config} config
  * @param {SwitchProfile} profile
  */
