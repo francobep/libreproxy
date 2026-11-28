@@ -11,7 +11,7 @@ First public version.
 ### Added
 
 - Proxy server profiles: HTTP, HTTPS, SOCKS4 and SOCKS5, a separate server for `http://` and
-  `https://` sites, a bypass list, and saved logins for HTTP and HTTPS proxies.
+  `https://` sites, and a bypass list.
 - PAC script profiles: paste a script that picks the proxy.
 - Auto switch profiles: ordered rules by host wildcard, URL wildcard or URL regular expression,
   with a default profile and a rule tester.
@@ -24,7 +24,10 @@ First public version.
   strings, no resources from outside the package.
 - Everything read from storage or from an imported file is normalised before use; proxy hosts are
   restricted to host-name characters.
-- Saved logins are sent only to the proxy with the exact host and port they were saved for.
+- No username or password is stored, asked for or sent: when a proxy asks for a login, the
+  browser's own prompt handles it.
+- No access to sites and no request listener. The popup reads the address of the current tab
+  through `activeTab`, only after a click on the toolbar button.
 - The extension makes no network request: the content security policy allows no connection, and
   PAC scripts are only ever pasted, never downloaded.
 - Imported files are size-limited and can never change which profile is active.

@@ -5,8 +5,8 @@
 //   config    {version, profiles}   written by the options page and the popup
 //   activeId  string                written by the popup
 //
-// Nothing is ever written to synced storage: the settings (which can hold
-// proxy passwords) stay on this device.
+// Nothing is ever written to synced storage: the settings stay on this
+// device. They hold no username or password (see normalizeServer()).
 
 import { SYSTEM_PROFILE, findProfile, normalizeConfig } from './model.js';
 

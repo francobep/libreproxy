@@ -8,7 +8,7 @@ dependency and no build step. This page explains how the pieces fit together.
 ```
 extension/
   manifest.json        permissions, content security policy, entry points
-  background.js        service worker: applies profiles, answers proxy logins, paints the icon
+  background.js        service worker: applies profiles, paints the icon
   lib/
     model.js           data shapes; normalises and validates everything that comes from outside
     pac.js             compiles rules and generates the PAC script for auto switch profiles
@@ -109,12 +109,14 @@ function FindProxyForURL(url, host) {
 
 ## The service worker's events
 
-| Event                              | What happens                                                      |
-| ---------------------------------- | ----------------------------------------------------------------- |
-| `runtime.onInstalled`, `onStartup` | Apply the stored profile                                          |
-| `storage.onChanged`                | Apply again                                                       |
-| `webRequest.onAuthRequired`        | Answer a proxy login with saved credentials (`findCredentials()`) |
-| `proxy.onProxyError`               | Record the error for the popup                                    |
+| Event                              | What happens                   |
+| ---------------------------------- | ------------------------------ |
+| `runtime.onInstalled`, `onStartup` | Apply the stored profile       |
+| `storage.onChanged`                | Apply again                    |
+| `proxy.onProxyError`               | Record the error for the popup |
+
+There is no request listener. The worker never sees a request, and a proxy that asks for a login
+is answered by the browser's own prompt, not by LibreProxy.
 
 ## Pages
 
@@ -124,7 +126,9 @@ structure and a module script tag.
 - **Options page.** Edits go into a draft. Nothing reaches storage, and so the browser's proxy
   settings, until "Save changes" passes `validateConfig()`.
 - **Popup.** Choosing a profile writes `activeId` and closes. With an auto switch profile active
-  it also shows which rule the current tab hits and can add a host rule for it.
+  it also shows which rule the current tab hits and can add a host rule for it. The tab's address
+  comes through the `activeTab` permission, so it is there only when the popup was opened by a
+  click on the toolbar button; without it that part of the popup stays hidden.
 
 ## Types
 

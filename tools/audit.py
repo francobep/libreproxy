@@ -29,8 +29,9 @@ EXTENSION = ROOT / "extension"
 
 POLICY = {
     # Exactly these, no more and no fewer. docs/PERMISSIONS.md explains each one.
-    "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
-    "host_permissions": ["<all_urls>"],
+    "permissions": ["activeTab", "proxy", "storage"],
+    # Access to no site at all. "activeTab" lends the popup the current tab after a click on the toolbar button.
+    "host_permissions": [],
     "content_security_policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
@@ -53,7 +54,6 @@ POLICY = {
         "storage.session.get",
         "storage.session.set",
         "tabs.query",
-        "webRequest.onAuthRequired.addListener",
     ],
     # Files allowed to make a network request: none. The content security
     # policy above has no connect-src, so the browser would refuse one anyway.
@@ -89,6 +89,7 @@ FORBIDDEN_IN_JS = {
     r"\bchrome\s*\.\s*storage\s*\.\s*sync\b": "settings are never put in synced storage",
     r"\bdocument\s*\.\s*cookie\b|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b": "nothing is stored outside chrome.storage",
     r"\bchrome\s*\.\s*(scripting|debugger|cookies|history|downloads|nativeMessaging)\b": "no browser API that reads or controls other data",
+    r"\bchrome\s*\.\s*(webRequest|declarativeNetRequest)\b": "no request is observed, changed or answered",
 }
 
 # The header every source file starts with. (The markers stop the REUSE tool
@@ -104,6 +105,9 @@ CHROME_API = re.compile(r"\bchrome\.((?:[A-Za-z]+\.)*[A-Za-z]+)")
 NOT_A_LOCAL_STATIC_IMPORT = re.compile(
     r"""\bimport\s*\(|^\s*import\s+['"](?!\.{1,2}/)|^\s*(?:import\b.*|export\b.*|\})\s*\bfrom\s+['"](?!\.{1,2}/)"""
 )
+
+# Something that could hold, ask for or send a login. Comments may use the words; code and pages may not.
+LOGIN = re.compile(r"\b(username|password|authCredentials|onAuthRequired)\b", re.IGNORECASE)
 
 # A browser's name as a word. The lower-case "chrome." of the extension API does not match.
 BROWSER_NAME = re.compile(r"\b(Chrome|Chromium|Edge|Firefox|Safari|Opera|Brave)\b")
@@ -223,6 +227,10 @@ def audit_javascript() -> None:
     # chrome.proxy also accepts the address of a PAC script and downloads it itself.
     by_address = [name for name, text in scripts.items() if re.search(r"\bpacScript\s*:\s*\{[^}]*\burl\b", text)]
     check("a PAC script is never given to the browser as an address", not by_address, by_address)
+
+    logins = [name for name, text in scripts.items() if any(LOGIN.search(line) for line in code_lines(text))]
+    logins += [relative(path) for path in source_files(".html") if LOGIN.search(path.read_text(encoding="utf-8"))]
+    check("no code or page holds, asks for or sends a username or password", not logins, logins)
 
     used = sorted({api for text in scripts.values() for line in code_lines(text) for api in CHROME_API.findall(line)})
     extra = [api for api in used if api not in POLICY["chrome_api"]]

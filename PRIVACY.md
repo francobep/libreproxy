@@ -10,27 +10,30 @@ synced to an account.
 
 - The profiles you create: names, proxy hosts and ports, bypass lists, rules and pasted PAC
   scripts.
-- Proxy usernames and passwords, if you enter them. They are stored unencrypted, because browsers
-  give extensions no secret store.
 - Which profile is active.
+
+It stores no username and no password. LibreProxy has nowhere to enter one, and drops any it finds
+in a file you import.
 
 Removing the extension deletes all of it.
 
 ## What it sends
 
-- **Proxy logins.** When a proxy asks for a login, LibreProxy answers with the username and
-  password you saved for that proxy's exact host and port. They are sent to no one else.
+Nothing. LibreProxy makes no network request: the browser refuses any connection from the
+extension's pages or its background script, and the project's automated checks fail if code that
+could make one is added (see [docs/AUDIT.md](docs/AUDIT.md)).
 
-That is all. LibreProxy makes no network request of its own: the browser refuses any connection
-from the extension's pages or its background script, and the project's automated checks fail if
-code that could make one is added (see [docs/AUDIT.md](docs/AUDIT.md)).
+When a proxy asks for a login, the browser asks you for it with its own prompt. LibreProxy takes
+no part in that: it cannot see the request or what you type.
 
 ## What it can see
 
-- The address of the current tab, when you open the popup while an auto switch profile is active,
-  to suggest a rule for that site. It is used on the spot and not stored unless you add the rule.
-- Nothing else about your browsing. LibreProxy has no content scripts and does not read pages,
-  history, cookies or request contents.
+- The address of the current tab, when you click the toolbar button while an auto switch profile
+  is active, to suggest a rule for that site. The browser lends it for that one tab, after that
+  click, and takes it back when the tab moves to another site or closes. It is used on the spot
+  and not stored unless you add the rule.
+- Nothing else about your browsing. LibreProxy has access to no site and no content scripts, and
+  does not read pages, history, cookies or requests.
 
 ## What others can see
 
@@ -40,8 +43,8 @@ LibreProxy lets you choose them; it cannot vouch for them.
 
 ## Exported backups
 
-"Export" writes your profiles, saved passwords included, to a plain JSON file that you choose
-where to save. Treat that file like a password list.
+"Export" writes your profiles to a plain JSON file that you choose where to save. It holds what
+is listed above: proxy addresses, rules and scripts, and no passwords.
 
 ## Browser store policies
 
@@ -49,10 +52,11 @@ LibreProxy's handling of information follows the
 [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/policies),
 including its Limited Use requirements, and the
 [Microsoft Edge Add-ons developer policies](https://learn.microsoft.com/legal/microsoft-edge/extensions/developer-policies).
-In the stores' terms: the extension handles authentication information (the proxy logins you
-save) and, when you open the popup, the address of the current tab. Both are used only for the
-features described above, on your device. Nothing is collected, sold, transferred to anyone, or
-used for advertising, profiling or any purpose unrelated to switching proxies.
+In the stores' terms: the extension handles no authentication information, and the one piece of
+browsing data it touches is the address of the current tab when you open the popup. That address
+is used only for the feature described above, on your device. Nothing is collected, sold,
+transferred to anyone, or used for advertising, profiling or any purpose unrelated to switching
+proxies.
 
 ## Changes to this policy
 

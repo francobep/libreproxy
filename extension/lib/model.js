@@ -14,14 +14,13 @@
  */
 
 /**
- * One proxy server.
+ * One proxy server. There is deliberately no username or password: LibreProxy
+ * stores no login of any kind.
  *
  * @typedef {object} Server
  * @property {Scheme} scheme
  * @property {string} host  Lower case; IPv6 literals without brackets.
  * @property {number} port
- * @property {string} username
- * @property {string} password
  */
 
 /**
@@ -207,7 +206,7 @@ export function isSwitchTarget(profile) {
  * @returns {Server}
  */
 export function blankServer(scheme = 'http') {
-  return { scheme, host: '', port: DEFAULT_PORTS[scheme], username: '', password: '' };
+  return { scheme, host: '', port: DEFAULT_PORTS[scheme] };
 }
 
 /**
@@ -279,6 +278,9 @@ export function normalizeLines(value) {
 }
 
 /**
+ * Keeps the protocol, host and port and nothing else. A username or password
+ * found in stored data or in an imported file is dropped here.
+ *
  * @param {unknown} raw
  * @returns {Server}
  */
@@ -292,8 +294,6 @@ export function normalizeServer(raw) {
     // A host with unexpected characters is dropped, never passed on.
     host: HOST_PATTERN.test(host) ? host : '',
     port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PORTS[scheme],
-    username: text(source.username, 255),
-    password: text(source.password, 255),
   };
 }
 

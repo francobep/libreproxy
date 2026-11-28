@@ -25,34 +25,36 @@ content security policy, every browser API call, and the fact that no file may u
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
 | `extension/manifest.json`      | Permissions and the content security policy. Compare with [PERMISSIONS.md](PERMISSIONS.md). |
 | `extension/lib/model.js`       | `normalizeConfig()` and `normalizeServer()`: how untrusted data is cleaned.                 |
-| `extension/background.js`      | The sensitive file. See the next section.                                                   |
+| `extension/background.js`      | The only code that changes the proxy. No request listener. See the next section.            |
 | `extension/lib/pac.js`         | How user input reaches the generated PAC script (only through `JSON.stringify()`).          |
 | `extension/lib/proxy.js`       | Profile to proxy configuration. Short.                                                      |
 | `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection.                   |
 | `extension/lib/store.js`       | Storage reads; nothing is used before it is normalised.                                     |
 | `extension/options/options.js` | `readBackup()` and `importBackup()`: what an imported file can and cannot do.               |
-| `extension/popup/popup.js`     | The only use of `tabs.query`.                                                               |
+| `extension/popup/popup.js`     | The only use of `tabs.query`: the current tab's address, after a click on the toolbar.      |
 
 ## 3. Where the sensitive operations are
 
-Each of these exists in exactly one place. A network request and a message listener are not in
-the table because the extension has neither: the content security policy in the manifest has no
-`connect-src`, so the browser refuses any connection the extension's own code might attempt.
+Each of these exists in exactly one place. A network request, a message listener, a request
+listener and a stored login are not in the table because the extension has none of them: the
+content security policy in the manifest has no `connect-src`, so the browser refuses any
+connection the extension's own code might attempt, and a proxy server is stored as a protocol, a
+host and a port, with no username or password.
 
-| Operation                 | Location                                                                 | What to confirm                                                                             |
-| ------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Use of saved passwords    | `findCredentials()` and the `onAuthRequired` listener in `background.js` | Proxy challenges only; exact host and port; once per request                                |
-| Changing the proxy        | `applyProxy()` in `background.js`                                        | The only call to `proxy.settings.set` and `clear`                                           |
-| Generating code           | `buildSwitchPac()` in `lib/pac.js`                                       | User strings pass through `JSON.stringify()`; only PAC profile scripts are embedded as code |
-| Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js`                                   | Always the text (`data`), never an address for the browser to download                      |
-| Reading a file from disk  | `readBackup()` in `options/options.js`                                   | Size limit, then normalisation and validation; never activates a profile                    |
+| Operation                 | Location                               | What to confirm                                                                               |
+| ------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Changing the proxy        | `applyProxy()` in `background.js`      | The only call to `proxy.settings.set` and `clear`                                             |
+| Generating code           | `buildSwitchPac()` in `lib/pac.js`     | User strings pass through `JSON.stringify()`; only PAC profile scripts are embedded as code   |
+| Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js` | Always the text (`data`), never an address for the browser to download                        |
+| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never activates a profile                      |
+| Reading a tab's address   | `renderSiteRule()` in `popup/popup.js` | Only the current tab, only after a click on the toolbar button; stored only in a rule you add |
 
 Useful searches:
 
 ```sh
 grep -rn "fetch(" extension/                 # no result
 grep -rnE "chrome\.[a-zA-Z.]+" extension/ -o | sort | uniq -c   # the API surface
-grep -rn "password" extension/               # every place a password is touched
+grep -rnE "username|password" extension/ --include="*.js" --include="*.html"   # comments and one hint only
 ```
 
 ## 4. Things you should not find
@@ -61,6 +63,8 @@ grep -rn "password" extension/               # every place a password is touched
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`
 - `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`
+- `chrome.webRequest` or `chrome.declarativeNetRequest`; a host permission in the manifest
+- `username`, `password`, `authCredentials` or `onAuthRequired` anywhere but in a comment
 - a PAC script given to the browser as an address instead of as text
 - `chrome.storage.sync`, `localStorage`, `document.cookie`
 - dynamic `import()`, or an import from anywhere but this folder
