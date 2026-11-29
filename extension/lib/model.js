@@ -112,7 +112,11 @@
  * @typedef {object} Problem
  * @property {string} where  The id of the proxy or script, or "auto".
  * @property {string} [ruleId]  The rule at fault, when it is one.
- * @property {string} message
+ * @property {string} [field]  The box at fault in a proxy or script: "name",
+ *   "script", or "host" or "port" of the "server", "http" or "https" server,
+ *   written "server.host", "http.port" and so on.
+ * @property {string} message  For a list of problems: says which proxy or rule.
+ * @property {string} detail  For the place itself: the same, without the name.
  */
 
 export const CONFIG_VERSION = 2;
@@ -126,15 +130,18 @@ export const SCHEMES = ['http', 'https', 'socks4', 'socks5'];
 export const DEFAULT_PORTS = { http: 8080, https: 443, socks4: 1080, socks5: 1080 };
 /** @type {readonly RuleKind[]} */
 export const RULE_KINDS = ['host', 'url', 'regex'];
+// The colours offered for a new proxy or script, in turn. Auto's purple and
+// the blue of the interface itself are left out on purpose, and each one
+// stands out from both the light and the dark background.
 export const COLORS = [
-  '#2f80ed',
-  '#27ae60',
-  '#e67e22',
-  '#9b51e0',
-  '#eb5757',
-  '#00a3a3',
-  '#b8860b',
+  '#24a25a',
+  '#d97319',
+  '#009e9e',
   '#d6336c',
+  '#b7850b',
+  '#e5484d',
+  '#7c8a2d',
+  '#a8623c',
 ];
 
 /** @type {BuiltinProfile} */
@@ -142,7 +149,7 @@ const DIRECT = { id: 'direct', type: 'direct', name: 'Direct', color: '#8a9099' 
 /** @type {BuiltinProfile} */
 const AUTO = { id: 'auto', type: 'auto', name: 'Auto', color: '#9b51e0' };
 /** @type {BuiltinProfile} */
-const SYSTEM = { id: 'system', type: 'system', name: 'System', color: '#5b6470' };
+const SYSTEM = { id: 'system', type: 'system', name: 'System', color: '#687380' };
 
 /** No proxy at all. */
 export const DIRECT_PROFILE = Object.freeze(DIRECT);
@@ -157,6 +164,9 @@ export const BUILTIN_PROFILES = Object.freeze([DIRECT_PROFILE, AUTO_PROFILE, SYS
 // Ids become object keys, so they start with a letter or digit: "__proto__"
 // can never be one.
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+// Names the options page gives to its own pages. A proxy with one of these
+// as its id (from a hand-made backup file) would be opened in their place.
+const RESERVED_IDS = ['start', 'about'];
 // A host ends up inside a PAC result string ("PROXY host:port"), so it must
 // not be able to hold a space or a semicolon.
 const HOST_PATTERN = /^[a-z0-9._:-]+$/;
@@ -249,7 +259,7 @@ export function describeProfile(profile, config) {
     case 'auto': {
       const live = config.rules.filter((rule) => rule.enabled && rule.pattern.trim()).length;
       const rest = findProfile(config, config.defaultTarget)?.name ?? DIRECT_PROFILE.name;
-      if (!live) return `No rules yet: everything goes ${rest}`;
+      if (!live) return `No rules: all sites go ${rest}`;
       return `${live} ${live === 1 ? 'rule' : 'rules'}, the rest ${rest}`;
     }
   }
@@ -402,7 +412,7 @@ export function normalizeConfig(raw) {
   /** @type {unknown[]} */
   const input = isObject(raw) && Array.isArray(raw.profiles) ? raw.profiles : [];
   /** @type {Set<string>} */
-  const seen = new Set(BUILTIN_PROFILES.map((profile) => profile.id));
+  const seen = new Set([...BUILTIN_PROFILES.map((profile) => profile.id), ...RESERVED_IDS]);
   /** @type {UserProfile[]} */
   const profiles = [];
 
@@ -468,23 +478,27 @@ export function validateConfig(config) {
 
   for (const profile of config.profiles) {
     const label = profile.name.trim();
-    /** @param {string} message */
-    const add = (message) => {
-      problems.push({ where: profile.id, message: `${label || 'Unnamed'}: ${message}` });
+    /**
+     * @param {string} field
+     * @param {string} detail  A whole sentence.
+     */
+    const add = (field, detail) => {
+      const message = `${label || 'Unnamed'}: ${lowerFirst(detail)}`;
+      problems.push({ where: profile.id, field, message, detail });
     };
 
-    if (!label) add('it needs a name.');
-    else if (names.has(label.toLowerCase())) add('this name is already in use.');
+    if (!label) add('name', 'Give it a name.');
+    else if (names.has(label.toLowerCase())) add('name', 'This name is already in use.');
     names.add(label.toLowerCase());
 
     if (profile.type === 'fixed') {
-      checkServer(profile.proxy, 'default server', add);
-      if (profile.overrides.http) checkServer(profile.overrides.http, 'HTTP server', add);
-      if (profile.overrides.https) checkServer(profile.overrides.https, 'HTTPS server', add);
+      checkServer(profile.proxy, 'server', add);
+      if (profile.overrides.http) checkServer(profile.overrides.http, 'http', add);
+      if (profile.overrides.https) checkServer(profile.overrides.https, 'https', add);
     } else if (!profile.script.trim()) {
-      add('paste a PAC script.');
+      add('script', 'Paste a PAC script.');
     } else if (!profile.script.includes('FindProxyForURL')) {
-      add('the PAC script must define FindProxyForURL.');
+      add('script', 'The PAC script must define FindProxyForURL.');
     }
   }
 
@@ -495,18 +509,28 @@ export function validateConfig(config) {
       problems.push({
         where: AUTO.id,
         ruleId: rule.id,
-        message: `Auto rule ${index + 1}: ${reason}`,
+        message: `Auto rule ${index + 1}: ${lowerFirst(reason)}`,
+        detail: reason,
       });
     }
   });
   if (!targets.has(config.defaultTarget)) {
-    problems.push({ where: AUTO.id, message: 'Auto: choose where the other sites go.' });
+    const detail = 'Choose where every other site goes.';
+    problems.push({ where: AUTO.id, message: `Auto rules: ${lowerFirst(detail)}`, detail });
   }
   return problems;
 }
 
 /**
- * Why a rule cannot be saved, or '' when it can.
+ * @param {string} sentence
+ * @returns {string}  The same with a small first letter, to follow a colon.
+ */
+function lowerFirst(sentence) {
+  return sentence.charAt(0).toLowerCase() + sentence.slice(1);
+}
+
+/**
+ * Why a rule cannot be saved, as a sentence, or '' when it can.
  *
  * @param {Rule} rule
  * @param {ReadonlySet<string>} targets  The ids a rule may point at.
@@ -514,14 +538,17 @@ export function validateConfig(config) {
  */
 export function ruleProblem(rule, targets) {
   const pattern = rule.pattern.trim();
-  if (!pattern) return 'write a site, or remove the rule.';
+  if (!pattern) {
+    const what = { host: 'a site', url: 'an address', regex: 'a regular expression' };
+    return `Write ${what[rule.kind]}, or remove the rule.`;
+  }
   if (rule.kind === 'regex') {
     const reason = regExpError(pattern);
-    if (reason) return `this is not a valid regular expression (${reason}).`;
+    if (reason) return `Not a valid regular expression: ${reason}.`;
   } else if (rule.kind === 'host' && !cleanSite(pattern)) {
-    return 'this is not a site name.';
+    return 'This is not a site name.';
   }
-  if (!targets.has(rule.target)) return 'the proxy it used no longer exists.';
+  if (!targets.has(rule.target)) return 'The proxy it used no longer exists.';
   return '';
 }
 
@@ -548,8 +575,10 @@ export function cleanSite(value) {
   let site = value.trim().toLowerCase();
   site = site.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0];
   site = site.slice(site.lastIndexOf('@') + 1);
+  // A port comes after the one colon of "host:port". An IPv6 address written
+  // without brackets has several colons, and none of them starts a port.
   if (site.startsWith('[')) site = site.slice(1).split(']')[0];
-  else site = site.replace(/:\d*$/, '');
+  else if (site.indexOf(':') === site.lastIndexOf(':')) site = site.replace(/:\d*$/, '');
   site = site.replace(/^\.+|\.+$/g, '');
   if (!site || /\s/.test(site)) return '';
   if (/[*?]/.test(site) || site.includes(':')) return /^[a-z0-9.:*?_-]+$/.test(site) ? site : '';
@@ -562,7 +591,8 @@ export function cleanSite(value) {
 }
 
 /**
- * Why `source` is not a regular expression, or '' when it is one.
+ * Why `source` is not a regular expression, in a few words ("unterminated
+ * group"), or '' when it is one.
  *
  * @param {string} source
  * @returns {string}
@@ -572,25 +602,30 @@ export function regExpError(source) {
     new RegExp(source);
     return '';
   } catch (error) {
-    return error instanceof Error ? error.message : 'invalid';
+    // The browser's sentence repeats the whole expression before the reason.
+    const whole = error instanceof Error ? error.message : '';
+    const reason = whole.slice(whole.lastIndexOf(': ') + 2).replace(/\.$/, '');
+    return reason ? lowerFirst(reason) : 'it cannot be read';
   }
 }
 
 /**
  * @param {Server} server
- * @param {string} label
- * @param {(message: string) => void} add
+ * @param {'server' | 'http' | 'https'} which  The main server, or the one for
+ *   http:// or https:// sites.
+ * @param {(field: string, detail: string) => void} add
  */
-function checkServer(server, label, add) {
+function checkServer(server, which, add) {
+  const whose = which === 'server' ? "The server's" : `The ${which}:// server's`;
   const host = normalizeHost(server.host);
-  if (!host) add(`the ${label} needs a host.`);
-  else if (!HOST_PATTERN.test(host)) {
-    add(
-      `the ${label} host must be a bare hostname or IP address (use Punycode for international names).`,
-    );
+  if (!host) {
+    add(`${which}.host`, `Enter ${lowerFirst(whose)} host.`);
+  } else if (!HOST_PATTERN.test(host)) {
+    const wanted = 'a bare host name or IP address (use Punycode for international names)';
+    add(`${which}.host`, `${whose} host must be ${wanted}.`);
   }
   const port = Number(server.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    add(`the ${label} port must be between 1 and 65535.`);
+    add(`${which}.port`, `${whose} port must be between 1 and 65535.`);
   }
 }

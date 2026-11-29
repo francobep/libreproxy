@@ -88,19 +88,69 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 
 - **Defence:** the extension makes no network request. There is no `fetch` or other network
   channel in the code, and the content security policy has no `connect-src`, so the browser
-  refuses any connection from the extension's pages and its service worker. Nothing is put in
+  refuses any request from the extension's pages and its service worker. Nothing is put in
   synced storage.
 - **Checked by:** the linter and the audit (no `fetch`, `XMLHttpRequest`, `WebSocket`,
-  `sendBeacon`, `storage.sync`, and so on; the policy text is pinned); tests "the extension's
-  pages cannot make network requests" and "the service worker cannot make network requests".
+  `sendBeacon`, `RTCPeerConnection`, `storage.sync`, and so on; the policy text is pinned);
+  tests "the extension's pages cannot make network requests" and "the service worker cannot
+  make network requests"; and `tests/audit_catches.py`, which plants each forbidden thing in a
+  copy of the project and checks that the audit fails.
+- **Limit: WebRTC.** The content security policy does not cover WebRTC: a page of an extension
+  can open such a connection, and the browser has no setting that an extension can use to
+  forbid it to itself. Here the defence is the code alone. Nothing in LibreProxy uses WebRTC,
+  and the audit and the linter fail if anything does.
+- **Limit: navigation.** A content security policy stops requests, not navigation. A page of
+  the extension can still take someone to another site through a link, and an address can
+  carry data. So
+  links are kept to one function and one list: `link()` in
+  [`lib/dom.js`](../extension/lib/dom.js) accepts only `https://` addresses and opens them in a
+  new tab that is told nothing about where the click came from, and every address it is given
+  is a constant in [`lib/links.js`](../extension/lib/links.js), a page of this project. The
+  audit fails if that list differs from the policy's, if it holds anything but plain
+  addresses, if a link is made with anything but one of those constants, if `link()` or the
+  list goes by another name, or if any other code makes a link, opens a window or changes a
+  page's location ("the pages link only to the addresses in the policy", "the file of
+  addresses holds plain strings and nothing else", "every link out of the extension is one of
+  those", "only the DOM builder can make a link or open a window", "link() and the list of
+  addresses go by no other name"); the tests compare the links that "About" really shows with
+  the audit's list.
 
-### Importing a file changes where traffic goes
+### Restoring a backup changes where traffic goes
 
-- **Defence:** an import keeps the mode that is in force if the file still has it, and otherwise
-  falls back to "System". A file can never put a mode of its choosing in force. Importing also
-  asks for confirmation and says how much will be replaced.
-- **Checked by:** tests "importing keeps the mode that is in force" and "a rejected import
-  changes nothing".
+- **Defence:** restoring keeps the mode that is in use if the file still has it, and
+  otherwise falls back to "System". A file can never put a mode of its choosing in use.
+  Restoring asks for confirmation and says how much will be replaced, and a file must be named
+  `.json`, be under the size limit and pass the same checks as anything typed.
+- **What it does change:** the mode stays, but what the mode means is replaced with everything
+  else. While Auto is in use the rules in the file decide where sites go as soon as the
+  restore is confirmed, and when a proxy or script is in use the file's version of it takes
+  over. The confirmation says which of these applies before anything is replaced, and it works
+  that out from what is saved, not from edits that are still unsaved.
+- **Checked by:** tests "importing keeps the mode that is in force", "with Auto in use,
+  restoring says that the file's rules will decide at once", "...and says that the proxy in
+  use will change, and that the edits will be lost", "a file whose name does not end in .json
+  is refused, whatever it holds" and "a rejected import changes nothing".
+
+### The interface says one thing and the browser does another
+
+- **Defence:** where a site goes is worked out in one place, `routeOf()` in
+  [`lib/pac.js`](../extension/lib/pac.js), from the same compiled rules and the same skip-list
+  function as the generated script; when one proxy is used for every site, it reads that
+  proxy's skip list the way the browser does, from the last entry to the first. The options
+  page names the mode in use from what is saved, never from unsaved edits. When a mode cannot
+  be applied, or something else controls the proxy settings, the toolbar icon and its title
+  show that, not the mode that was asked for.
+- **Checked by:** tests "Auto: the answer for a site follows the rules and the chosen proxy's
+  skip list", "one proxy for every site: the answer follows that proxy's skip list", "...but
+  the browser reaches this device's own addresses directly", "the popup knows the skip list of
+  the proxy in use", "one proxy whose skip list ends in "<-loopback>": this device's own
+  addresses go to it too", "a proxy in use that is deleted but not saved is still named as the
+  mode in use" and "a mode that could not be applied is shown as failed in the toolbar, not as
+  in use".
+- **Limit:** a skip list is given to the browser as it is when one proxy is used for every
+  site, and the browser's reading of it has entries the checker cannot follow (IPv6 blocks).
+  What a pasted PAC script or the system settings decide is not predicted at all: the
+  interface says that the script, or the browser, decides.
 
 ### A PAC script changes without your knowledge
 

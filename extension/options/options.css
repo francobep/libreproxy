@@ -1,39 +1,75 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 The LibreProxy authors */
 
+/* What the keyboard reaches is never left under the bar that saves. */
+html {
+  scroll-padding-bottom: 96px;
+}
+
 .layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 284px minmax(0, 1fr);
   min-height: 100vh;
 }
 
+/* ---- The list on the left ---------------------------------------------- */
+
+/* It stays in view while a long page scrolls, and scrolls by itself if it must. */
 .sidebar {
+  position: sticky;
+  top: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 12px;
+  gap: 16px;
+  height: 100vh;
+  padding: 18px 12px 12px;
+  overflow-y: auto;
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
 
-.sidebar h1 {
+.sidebar .brand,
+.mode-now,
+.sidebar-foot > .label,
+.button-row,
+.version,
+.nav-empty {
   margin: 0 8px;
-  font-size: 18px;
 }
 
 .mode-now {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 8px;
-  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.mode-now .name {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.mode-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+
+.mode-now .hint {
+  margin: 0;
+}
+
+/* The two ways to use no proxy, always one click away. */
+.mode-stop {
+  display: flex;
+  gap: 6px;
+}
+
+.mode-stop button {
+  flex: 1;
+}
+
+.mode-stop button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 650;
 }
 
 #nav {
@@ -46,30 +82,48 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 26px;
   margin: 12px 8px 4px;
-  min-height: 24px;
-}
-
-.nav-head button {
-  padding: 1px 9px;
-  font-size: 12.5px;
 }
 
 .nav-item {
   display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   gap: 9px;
-  align-items: center;
+  justify-content: stretch;
   width: 100%;
-  padding: 6px 8px;
+  min-height: 44px;
+  padding: 5px 8px;
   background: none;
   border-color: transparent;
+  font-weight: 400;
   text-align: left;
 }
 
-.nav-item.selected {
+.nav-item:hover:not(:disabled) {
+  background: var(--sunken);
+  border-color: transparent;
+}
+
+/* The page that is open: a bar in the accent colour, and bolder, not a tint alone. */
+.nav-item[aria-current],
+.nav-item[aria-current]:hover:not(:disabled) {
   background: var(--bg);
   border-color: var(--line);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.nav-item[aria-current] .name {
+  font-weight: 650;
+}
+
+.nav-item > .dot,
+.nav-item > .icon {
+  justify-self: center;
+}
+
+.nav-item > .icon {
+  color: var(--muted);
 }
 
 .nav-item .text {
@@ -85,28 +139,18 @@
   white-space: nowrap;
 }
 
-.nav-item .detail {
-  color: var(--muted);
-  font-size: 12px;
-}
-
+.nav-item .detail,
 .nav-empty {
-  margin: 0 8px;
   color: var(--muted);
   font-size: 12.5px;
-}
-
-.tag.in-use {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 .sidebar-foot {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin-top: auto;
-  padding: 12px 8px 0;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
@@ -117,83 +161,123 @@
 
 .button-row button {
   flex: 1;
+  padding-inline: 4px;
 }
 
+.version {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ---- The page on the right --------------------------------------------- */
+
+/* The page keeps to a readable width; the bar that saves spans the window. */
 main {
-  max-width: 980px;
-  padding: 20px 28px 120px;
+  --page: 940px;
+  --gutter: 32px;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding-top: 24px;
+}
+
+#editor,
+#notice,
+#message {
+  width: 100%;
+  max-width: var(--page);
+  margin-inline: var(--gutter);
+}
+
+#editor {
+  flex: 1 0 auto;
+  width: auto;
+  padding-bottom: 48px;
 }
 
 #notice {
-  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  width: auto;
   margin-bottom: 16px;
 }
 
 #message {
+  width: auto;
   margin-bottom: 16px;
 }
 
-h2 {
-  margin: 26px 0 8px;
-  font-size: 15px;
+#editor h1.label {
+  margin-bottom: 6px;
+}
+
+#editor h2 {
+  margin: 28px 0 8px;
 }
 
 .lead {
   max-width: 68ch;
-  margin: 6px 0 0;
+  margin-top: 6px;
   color: var(--muted);
 }
 
 .editor-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  align-items: center;
 }
 
-.editor-head h2 {
+.editor-head h1 {
   flex: 1;
-  margin: 0;
-  font-size: 19px;
+}
+
+/* Where the button that puts a proxy in use goes; it holds no box of its own. */
+.use-slot {
+  display: contents;
 }
 
 .editor-head .name {
-  flex: 1;
-  font-size: 17px;
-  font-weight: 600;
+  flex: 1 1 200px;
+  font-size: 15px;
+  font-weight: 650;
 }
 
+/* The colour of a proxy is shown as a dot everywhere, so it is chosen from one. */
 input.color {
   flex: none;
-  width: 34px;
-  height: 34px;
-  padding: 2px;
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
 }
 
-.panel {
+input.color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input.color::-webkit-color-swatch {
+  border: 0;
+}
+
+#editor .hint.above {
+  margin: 0 0 8px;
+}
+
+#editor > .notice {
   margin-top: 16px;
-  padding: 14px 16px;
-  background: var(--panel);
-  border-radius: 8px;
 }
 
-.panel > .label {
-  display: block;
-  margin-bottom: 8px;
-}
+/* ---- First steps -------------------------------------------------------- */
 
 .steps {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-width: 64ch;
-  margin: 18px 0 0;
+  gap: 24px;
+  max-width: 720px;
+  margin: 24px 0 0;
   padding: 0;
   list-style: none;
   counter-reset: step;
@@ -201,7 +285,7 @@ input.color {
 
 .steps li {
   position: relative;
-  padding-left: 40px;
+  padding-left: 44px;
   counter-increment: step;
 }
 
@@ -209,24 +293,47 @@ input.color {
   position: absolute;
   top: 0;
   left: 0;
-  width: 26px;
-  height: 26px;
-  background: var(--accent);
+  width: 28px;
+  height: 28px;
+  background: var(--accent-soft);
   border-radius: 50%;
-  color: var(--accent-text);
-  font-weight: 700;
-  line-height: 26px;
+  color: var(--accent);
+  font-weight: 650;
+  line-height: 28px;
   text-align: center;
   content: counter(step);
 }
 
-.steps strong {
-  display: block;
+#editor .steps h2 {
+  margin: 3px 0 4px;
 }
 
 .steps button {
-  margin-top: 8px;
+  margin-top: 10px;
 }
+
+.ways,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ways {
+  margin-top: 10px;
+}
+
+.ways h3 {
+  margin-bottom: 2px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.ways p {
+  color: var(--muted);
+}
+
+/* ---- A proxy ------------------------------------------------------------ */
 
 .servers {
   display: grid;
@@ -239,27 +346,55 @@ input.color {
   grid-template-columns: 150px minmax(0, 1fr) 96px;
 }
 
-.servers .head {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.used-by {
-  margin: 12px 0 0;
-  color: var(--muted);
-}
-
+.servers .head,
 .servers .same {
-  grid-column: 3 / -1;
   color: var(--muted);
   font-size: 12.5px;
 }
 
-details {
+.servers .same {
+  grid-column: 3 / -1;
+}
+
+/* What is wrong with the host or the port of the row above, when something is. */
+.servers .notes {
+  grid-column: 1 / -1;
+}
+
+.servers .notes:not(:has(.problem:not([hidden]))) {
+  display: none;
+}
+
+.servers .notes .problem {
+  margin: 0;
+}
+
+#used-by .hint {
+  margin-top: 12px;
+}
+
+/* What to do next with a proxy that nothing uses yet. */
+.notice.next {
+  flex-wrap: wrap;
+  align-items: center;
   margin-top: 16px;
 }
 
+.notice.next p {
+  flex: 1 1 200px;
+}
+
+.notice.next .icon {
+  margin-top: 0;
+}
+
+details {
+  margin-top: 20px;
+}
+
 summary {
+  width: fit-content;
+  border-radius: 2px;
   color: var(--muted);
   cursor: pointer;
 }
@@ -268,11 +403,13 @@ details[open] > summary {
   margin-bottom: 10px;
 }
 
+/* ---- Auto rules --------------------------------------------------------- */
+
 .tester {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 10px;
+  align-items: center;
 }
 
 .tester input {
@@ -281,26 +418,33 @@ details[open] > summary {
 
 .test-result {
   display: inline-flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  font-weight: 600;
+  align-items: center;
+}
+
+.test-result .to {
+  font-weight: 650;
 }
 
 .test-result .why {
   color: var(--muted);
-  font-weight: 400;
+}
+
+.panel > .hint:empty {
+  display: none;
 }
 
 #rules {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 16px;
 }
 
+/* Number, on/off, type, pattern, arrow, dot, where it goes, buttons. */
 .rule {
   display: grid;
-  grid-template-columns: 20px 132px minmax(0, 1fr) 14px 12px 180px auto;
+  grid-template-columns: 22px 18px 140px minmax(0, 1fr) 16px 12px 190px 86px;
   gap: 8px;
   align-items: center;
   padding: 3px 6px;
@@ -308,68 +452,100 @@ details[open] > summary {
 }
 
 .rule.head {
-  padding-bottom: 0;
+  padding-bottom: 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
+/* "Where it goes" stands over the dot and the list next to it. */
+.rule.head .wide {
+  grid-column: span 2;
+}
+
+.rule .number {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A rule that is switched off can still be edited, so it stays fully legible. */
 .rule.off input[type='text'],
 .rule.off select {
-  opacity: 0.5;
+  color: var(--muted);
 }
 
+/* The rule that decides for the address being checked: a bar and a word, not a tint alone. */
 .rule.hit {
-  background: var(--warn-bg);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The rule the popup asked to see. */
+.rule.shown {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .rule .arrow {
+  display: flex;
   color: var(--muted);
-  text-align: center;
 }
 
+.rule .match,
 .rule .problem {
-  grid-column: 3 / -1;
-  color: var(--danger);
+  grid-column: 4 / -1;
+  margin: 0;
+}
+
+.rule .match {
+  display: none;
+  gap: 6px;
+  align-items: center;
+  color: var(--accent);
   font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rule.hit .match {
+  display: flex;
 }
 
 .rule .problem:empty {
   display: none;
 }
 
-.rule.has-problem input[type='text'] {
-  border-color: var(--danger);
-}
-
 .rule.rest {
   margin-top: 6px;
-  padding-top: 9px;
-  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+  border-top: 1px dashed var(--edge);
   border-radius: 0;
 }
 
 .rule.rest .what {
-  grid-column: 2 / 4;
+  grid-column: 3 / 5;
 }
 
 .rule-buttons {
   display: flex;
   gap: 4px;
+  justify-content: flex-end;
 }
 
 .rules-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  align-items: center;
+  margin-top: 14px;
 }
 
 #bulk {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 200px;
+  grid-template-columns: minmax(0, 1fr) 210px;
   gap: 8px 12px;
   align-items: start;
+  margin-top: 12px;
 }
 
 #bulk .side {
@@ -378,21 +554,91 @@ details[open] > summary {
   gap: 8px;
 }
 
+#bulk .hint {
+  margin: 0;
+}
+
+/* ---- About -------------------------------------------------------------- */
+
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.about-head {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.about-head .mark {
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+
+.about-head h1 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+#editor .about h2 {
+  margin: 0 0 4px;
+}
+
+.about .hint {
+  margin: 0;
+}
+
+/* The line under a list that says what the list rests on. */
+.about .card .hint {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* The two lists side by side end on the same line. */
+.about .pair .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.about .pair .card .hint {
+  margin-top: auto;
+}
+
+.about .pair .card ul {
+  margin-bottom: 12px;
+}
+
+.about .facts .icon {
+  color: var(--accent);
+}
+
+/* ---- Saving, confirming, and what just happened ------------------------- */
+
+/* It sits at the bottom of the page's own column, so it never covers what is being edited. */
 #save-bar {
-  position: fixed;
-  right: 0;
+  position: sticky;
   bottom: 0;
-  left: 280px;
-  padding: 10px 28px;
+  z-index: 1;
+  padding: 10px var(--gutter);
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
 
+#save-bar > * {
+  max-width: var(--page);
+}
+
 .save-actions {
   display: flex;
+  gap: 10px;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
 }
 
 .save-actions span {
@@ -412,27 +658,132 @@ details[open] > summary {
   display: none;
 }
 
-dialog {
-  width: min(460px, 90vw);
-  padding: 18px 20px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--text);
+/* Above the bar that saves when it is there, list of problems included. */
+#status .toast {
+  bottom: 20px;
 }
 
-dialog::backdrop {
-  background: rgb(0 0 0 / 45%);
+body:has(#save-bar:not([hidden])) #status .toast {
+  bottom: 72px;
+}
+
+body:has(#problems:not(:empty)) #status .toast {
+  top: 16px;
+  bottom: auto;
+}
+
+#confirm-message {
+  font-weight: 600;
 }
 
 .dialog-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
+  justify-content: flex-end;
+  margin-top: 18px;
 }
 
-.editor-head .tag {
-  padding: 4px 12px;
-  font-size: 13px;
+/* Both things this dialog confirms destroy something. */
+#confirm-ok,
+#confirm-ok:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+/* ---- Narrow windows and large text -------------------------------------- */
+
+/* The list goes above the page only when there is no room for both. */
+@media (max-width: 640px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  main {
+    --gutter: 16px;
+
+    min-height: 0;
+  }
+
+  .servers {
+    grid-template-columns: 84px 92px minmax(0, 1fr) 68px;
+  }
+
+  .servers.main {
+    grid-template-columns: 92px minmax(0, 1fr) 68px;
+  }
+}
+
+/* Before that, what stands side by side in the page folds. */
+@media (max-width: 1100px) {
+  .ways,
+  .pair,
+  #bulk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A rule takes three lines: what it is, its pattern, where it goes. */
+  .rule {
+    grid-template-columns: 22px 18px 16px 12px minmax(0, 1fr) 86px;
+  }
+
+  .rule.head {
+    display: none;
+  }
+
+  .rule > select[data-act='kind'] {
+    grid-column: 3 / 6;
+  }
+
+  .rule > .rule-buttons {
+    grid-row: 1;
+    grid-column: 6;
+  }
+
+  .rule > input[data-act='pattern'] {
+    grid-row: 2;
+    grid-column: 3 / -1;
+  }
+
+  .rule > .arrow {
+    grid-row: 3;
+    grid-column: 3;
+  }
+
+  .rule > .dot {
+    grid-row: 3;
+    grid-column: 4;
+  }
+
+  .rule > select[data-act='target'] {
+    grid-row: 3;
+    grid-column: 5 / -1;
+  }
+
+  .rule .match,
+  .rule .problem {
+    grid-column: 3 / -1;
+  }
+
+  .rule.rest .what {
+    grid-column: 1 / -1;
+  }
+
+  .rule.rest > .arrow,
+  .rule.rest > .dot,
+  .rule.rest > select {
+    grid-row: 2;
+  }
+
+  .rule.rest > select {
+    grid-column: 5 / -1;
+  }
 }

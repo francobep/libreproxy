@@ -46,7 +46,9 @@ jobs:
         run: npm run typecheck
 
       - name: Formatting
-        run: npm run format:check
+        # When it fails, show what the formatter would change: not everyone who
+        # sends a change has the tools installed.
+        run: npm run format:check || { npx prettier --write . > /dev/null; git --no-pager diff; exit 1; }
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -55,6 +57,9 @@ jobs:
       - name: Audit the security promises
         run: python3 tools/audit.py
 
+      - name: The audit catches what it says it catches
+        run: python3 tests/audit_catches.py
+
       - name: Lint the Python tools and tests
         uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
@@ -62,7 +67,7 @@ jobs:
           args: check
 
       - name: Format of the Python tools and tests
-        run: ruff format --check
+        run: ruff format --diff
 
       - name: Licence information (REUSE)
         uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0

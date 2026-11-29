@@ -70,7 +70,20 @@ in [`tools/audit.py`](../tools/audit.py).
 | `tabs.query`                                 | popup                   | Address of the current tab, to show where the site goes                                                |
 | `tabs.reload`                                | popup                   | The "Reload this tab" button, after a change                                                           |
 | `runtime.onInstalled`, `runtime.onStartup`   | service worker          | Apply the stored mode when the browser starts                                                          |
-| `runtime.openOptionsPage`                    | popup                   | "Options", "Add a proxy" and "All rules"                                                               |
+| `runtime.openOptionsPage`                    | popup                   | "Options", "Add a proxy", "Auto rules", "Show rule" and the line that opens "About"                    |
+| `runtime.getManifest`                        | popup, options          | The version number shown in the popup and in "About". Needs no permission                              |
+
+## Links out of the extension
+
+The content security policy stops the extension's pages and its worker from making any request.
+It does not stop WebRTC, which the code does not use and the audit forbids, and it does not stop
+navigation: a link that someone clicks opens in a new tab. "About" has such
+links, and they are the only way out of the extension. They are made by one function, `link()`
+in [`lib/dom.js`](../extension/lib/dom.js), which accepts only `https://` addresses and opens
+them with `noopener noreferrer`; every address is in
+[`lib/links.js`](../extension/lib/links.js), all of them pages of this project; and the audit
+fails if that list differs from its own, or if anything else in the code makes a link, opens a
+window or changes the location of a page.
 
 ## What the manifest does not contain
 

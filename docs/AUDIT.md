@@ -28,9 +28,10 @@ content security policy, every browser API call, and the fact that no file may u
 | `extension/background.js`      | The only code that changes the proxy. No request listener. See the next section.            |
 | `extension/lib/pac.js`         | How user input reaches the generated PAC script (only through `JSON.stringify()`).          |
 | `extension/lib/proxy.js`       | From the mode in force to a proxy configuration. Short.                                     |
-| `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection.                   |
+| `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection. `link()`.         |
+| `extension/lib/links.js`       | Every address outside the extension that a page links to. Ten lines.                        |
 | `extension/lib/store.js`       | Storage reads; nothing is used before it is normalised.                                     |
-| `extension/options/options.js` | `readBackup()` and `importBackup()`: what an imported file can and cannot do.               |
+| `extension/options/options.js` | `readBackup()` and `restoreBackup()`: what a restored file can and cannot do.               |
 | `extension/popup/popup.js`     | The only use of `tabs.query`: the current tab's address, after a click on the toolbar.      |
 
 ## 3. Where the sensitive operations are
@@ -38,15 +39,29 @@ content security policy, every browser API call, and the fact that no file may u
 Each of these exists in exactly one place. A network request, a message listener, a request
 listener and a stored login are not in the table because the extension has none of them: the
 content security policy in the manifest has no `connect-src`, so the browser refuses any
-connection the extension's own code might attempt, and a proxy server is stored as a protocol, a
+request the extension's own code might attempt, and a proxy server is stored as a protocol, a
 host and a port, with no username or password.
+
+That policy stops requests. It does not stop navigation (a link in a page can still open another
+site in a new tab when someone clicks it) and it does not stop WebRTC. Links are the one way
+out that is used, which is why they are in the table; WebRTC, windows opened by code and changes
+of a page's location are not used at all, and the audit fails on any of them.
+
+### Does the audit catch what it says?
+
+[`tests/audit_catches.py`](../tests/audit_catches.py) answers that. It copies the project, makes
+one forbidden change at a time (a WebRTC connection, a link under another name, the extension
+API reached through an alias, one more permission, and some thirty others), and expects the
+audit to fail every time. CI runs it on every change, so a hole in the audit is itself a
+failure.
 
 | Operation                 | Location                               | What to confirm                                                                                                      |
 | ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Changing the proxy        | `applyProxy()` in `background.js`      | The only call to `proxy.settings.set` and `clear`                                                                    |
 | Generating code           | `buildAutoPac()` in `lib/pac.js`       | User strings pass through `JSON.stringify()`; only pasted PAC scripts are embedded as code                           |
 | Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js` | Always the text (`data`), never an address for the browser to download                                               |
-| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never changes the mode in force                                       |
+| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never puts a mode of its choosing in use                              |
+| Linking out               | `link()` in `lib/dom.js`               | Only `https://`, a new tab, `noopener noreferrer`; every call names an entry of `lib/links.js`, which the audit pins |
 | Reading a tab's address   | `main()` in `popup/popup.js`           | Only the current tab, only after a click on the toolbar button; only the site's name is stored, in a rule you choose |
 
 Useful searches:
@@ -62,10 +77,16 @@ grep -rnE "username|password" extension/ --include="*.js" --include="*.html"   #
 `tools/audit.py` fails on any of these, and the linter (`eslint.config.js`) has matching rules:
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`
-- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`
+- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `RTCPeerConnection`
 - `chrome.webRequest` or `chrome.declarativeNetRequest`; a host permission in the manifest
 - `username`, `password`, `authCredentials` or `onAuthRequired` anywhere but in a comment
 - a PAC script given to the browser as an address instead of as text
+- a link to an address that is not in the policy's `links` list; a link, a new window or a
+  change of location made anywhere but in `link()`; `link()` or the list of addresses under
+  another name
+- the extension API written any other way than `chrome.name` (an alias, a computed name), which
+  would hide a call from the list of APIs
+- a browser API in the policy that [PERMISSIONS.md](PERMISSIONS.md) does not list, or the reverse
 - `chrome.storage.sync`, `localStorage`, `document.cookie`
 - dynamic `import()`, or an import from anywhere but this folder
 - inline scripts, inline styles or event-handler attributes in the HTML files

@@ -17,8 +17,9 @@ All of these are met. The ones marked "audit" or "tests" are enforced by CI.
   the image guidelines recommend.
 - **No remotely hosted code.** Every script is in the package and loaded as a local module;
   `eval`, `new Function` and dynamic `import()` are impossible under the content security policy.
-  The extension cannot reach the network at all, and PAC scripts are pasted by the user, never
-  downloaded. Audit and tests. See "Decisions already made" below.
+  The extension makes no request of any kind (the browser refuses them), and PAC scripts are
+  pasted by the user, never downloaded. The only way out is a link the user clicks in "About",
+  to the project's own pages. Audit and tests. See "Decisions already made" below.
 - **Readable code.** Nothing is minified, bundled or obfuscated. Audit.
 - **The narrowest permissions that work.** Every permission is used and explained in
   [PERMISSIONS.md](PERMISSIONS.md). Audit.
@@ -71,13 +72,16 @@ the popup reads the address of the current tab to show and choose where that sit
 the Edge listing, and do not use other extensions' names in either.
 
 **Notes for reviewers.** How to test: add a proxy in the options page pointing at any HTTP
-proxy, pick it from the toolbar button, load a page; pick "System" to undo. To see Auto mode,
-pick "Auto", open any site, click the toolbar button and choose the proxy under "This site". If their proxy asks for a login, the browser asks for it with its own prompt; the
-extension has no field for one.
+proxy, save, and press "Use for every site" (or pick it from the toolbar button); load a page;
+pick "System" to undo. To see Auto mode, pick "Auto", open any site, click the toolbar button
+and choose the proxy under "Rule for". If their proxy asks for a login, the browser asks for it
+with its own prompt; the extension has no field for one. "About" in the options page lists what
+the extension can and cannot do; its links lead to this repository and open only on a click.
 
 **Images** (not in this repository yet). Chrome: at least one screenshot of 1280x800 or 640x400.
 Edge: a square logo (300x300 recommended) and screenshots of 1280x800 or 640x480.
-`python3 tests/run.py --screenshots DIR` saves 1280x800 screenshots of the real options page.
+`python3 tests/run.py --screenshots DIR` saves 1280x800 screenshots of the real options page,
+"About" included.
 
 ## Decisions already made
 

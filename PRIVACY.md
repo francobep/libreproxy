@@ -10,7 +10,7 @@ synced to an account.
 
 - What you set up: the names, hosts and ports of your proxies, the sites that skip them, the
   rules of Auto mode and pasted PAC scripts.
-- Which mode is in force.
+- Which mode is in use.
 
 It stores no username and no password. LibreProxy has nowhere to enter one, and drops any it finds
 in a file you import.
@@ -19,9 +19,16 @@ Removing the extension deletes all of it.
 
 ## What it sends
 
-Nothing. LibreProxy makes no network request: the browser refuses any connection from the
-extension's pages or its background script, and the project's automated checks fail if code that
-could make one is added (see [docs/AUDIT.md](docs/AUDIT.md)).
+Nothing. LibreProxy makes no network request. Its content security policy makes the browser
+refuse any request from the extension's pages or its background script, and the project's
+automated checks fail if code is added that could reach the network in a way that policy does
+not cover, such as WebRTC or a page opened by the extension itself (see
+[docs/AUDIT.md](docs/AUDIT.md)).
+
+The one way out of the extension is a link that you click. "About", in the options page, links
+to this project's own pages (the source, these documents, the list of issues). A link opens in a
+new tab only when you click it, the page it opens is not told where the click came from, and the
+same automated checks hold the list of addresses a link may lead to.
 
 When a proxy asks for a login, the browser asks you for it with its own prompt. LibreProxy takes
 no part in that: it cannot see the request or what you type.
@@ -41,10 +48,10 @@ Using a proxy means the proxy's operator sees your traffic: every plain `http://
 the host name of every `https://` one. A PAC script sees the addresses it is asked to route.
 LibreProxy lets you choose them; it cannot vouch for them.
 
-## Exported backups
+## Backups
 
-"Export" writes your profiles to a plain JSON file that you choose where to save. It holds what
-is listed above: proxy addresses, rules and scripts, and no passwords.
+"Save backup" writes your proxies, rules and scripts to a plain JSON file that you choose where
+to save. It holds what is listed above: proxy addresses, rules and scripts, and no passwords.
 
 ## Browser store policies
 

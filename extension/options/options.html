@@ -10,44 +10,53 @@
   <body>
     <div class="layout">
       <aside class="sidebar">
-        <h1>LibreProxy</h1>
+        <p class="brand"><img src="../icons/icon-32.png" alt="" />LibreProxy</p>
         <div id="mode-now" class="mode-now"></div>
         <nav id="nav" aria-label="Sections"></nav>
         <div class="sidebar-foot">
-          <span class="label">Backup</span>
+          <h2 class="label">Backup</h2>
           <div class="button-row">
-            <button id="export" type="button">Export</button>
-            <button id="import" type="button">Import</button>
+            <button id="export" type="button" class="small">Save backup…</button>
+            <button id="import" type="button" class="small">Restore backup…</button>
           </div>
           <input id="import-file" type="file" accept="application/json,.json" hidden />
+          <div id="about-nav"></div>
+          <p id="version" class="version"></p>
         </div>
       </aside>
 
       <main>
-        <div id="notice" class="notice" hidden>
+        <div id="notice" class="notice" role="status" hidden>
           <p>The settings were changed elsewhere while you were editing.</p>
           <button id="reload" type="button">Discard my edits and reload</button>
         </div>
-        <div id="message" class="notice" role="alert" hidden></div>
+        <div id="message" class="notice danger" role="alert" hidden></div>
         <div id="editor"></div>
+
+        <div id="save-bar" hidden>
+          <ul id="problems" role="alert"></ul>
+          <div class="save-actions">
+            <span>You have unsaved changes.</span>
+            <button id="discard" type="button">Discard</button>
+            <button id="save" type="button" class="primary">Save changes</button>
+          </div>
+        </div>
       </main>
     </div>
 
-    <div id="save-bar" hidden>
-      <ul id="problems"></ul>
-      <div class="save-actions">
-        <span>You have unsaved changes.</span>
-        <button id="discard" type="button">Discard</button>
-        <button id="save" type="button" class="primary">Save changes</button>
-      </div>
-    </div>
+    <!-- The picture "About" shows; the script copies it into place. -->
+    <img id="about-mark" class="mark" src="../icons/icon-128.png" alt="" hidden />
 
-    <dialog id="confirm-dialog">
+    <!-- What just happened, said once and read out by a screen reader. -->
+    <div id="status" role="status"></div>
+
+    <dialog id="confirm-dialog" aria-labelledby="confirm-message" aria-describedby="confirm-detail">
       <form method="dialog">
         <p id="confirm-message"></p>
+        <p id="confirm-detail" class="hint"></p>
         <div class="dialog-actions">
           <button value="cancel">Cancel</button>
-          <button id="confirm-ok" value="ok" class="primary">OK</button>
+          <button id="confirm-ok" value="ok" class="danger">OK</button>
         </div>
       </form>
     </dialog>

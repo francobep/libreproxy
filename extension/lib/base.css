@@ -1,33 +1,74 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 The LibreProxy authors */
 
+/*
+ * The shared look of every page: colours, type, and the small set of parts
+ * (buttons, boxes, switches, tags) the pages are built from. Colours are
+ * chosen in pairs that keep text at 4.5:1 and the edges of controls at 3:1
+ * against the three backgrounds, in both themes.
+ *
+ * LibreProxy and LibreHeaders are siblings and share this sheet: the two
+ * copies differ only in the line above and in the accent colour. A part that
+ * only one of them uses is therefore still here.
+ */
+
 :root {
   color-scheme: light dark;
+
+  /* Backgrounds: the page, a panel on it, and something pressed into a panel. */
   --bg: #ffffff;
-  --panel: #f4f5f7;
-  --text: #1c2128;
-  --muted: #667085;
-  --line: #d5dae1;
-  --accent: #2f6fed;
+  --panel: #f4f6f8;
+  --sunken: #eaedf1;
+
+  /* Text: normal, secondary, and the faintest that is still readable. */
+  --text: #1a1f27;
+  --muted: #4f5a6b;
+  --faint: #5f6a7a;
+
+  /* Lines: one that only separates, and one that outlines a control. */
+  --line: #dde1e7;
+  --edge: #788393;
+
+  --accent: #275dd2;
   --accent-text: #ffffff;
-  --danger: #c93c37;
-  --warn-bg: #fff4ce;
-  --warn-text: #5c4400;
+
+  --danger: #c0322d;
+  --danger-bg: #fdecea;
+  --ok: #1a7a48;
+  --ok-bg: #e6f4ec;
+  --warn-bg: #fff3cd;
+  --warn-text: #5a4200;
+  --warn-line: #b98900;
+
+  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 4px 12px rgb(16 24 40 / 8%);
   --radius: 6px;
+  --radius-box: 10px;
+
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --accent-strong: color-mix(in srgb, var(--accent) 88%, #000000);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1b1e23;
-    --panel: #252930;
-    --text: #e6e8eb;
-    --muted: #9aa4b2;
-    --line: #3a4049;
-    --accent: #7aa7ff;
-    --accent-text: #0b1220;
-    --danger: #ff7b72;
-    --warn-bg: #4a3b00;
-    --warn-text: #ffe9a6;
+    --bg: #15181d;
+    --panel: #1e2228;
+    --sunken: #272c34;
+    --text: #e8ebef;
+    --muted: #a7b0bd;
+    --faint: #8d97a6;
+    --line: #2e343d;
+    --edge: #6b7686;
+    --accent: #82acff;
+    --accent-text: #0a1222;
+    --danger: #ff8279;
+    --danger-bg: #3a1c1a;
+    --ok: #5fd08f;
+    --ok-bg: #16301f;
+    --warn-bg: #3d3100;
+    --warn-text: #ffe7a0;
+    --warn-line: #c9a227;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 6px 16px rgb(0 0 0 / 45%);
+    --accent-strong: color-mix(in srgb, var(--accent) 88%, #ffffff);
   }
 }
 
@@ -46,7 +87,51 @@ body {
     'Segoe UI',
     Roboto,
     sans-serif;
+  scrollbar-color: var(--edge) transparent;
+  scrollbar-width: thin;
 }
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+code,
+kbd,
+.code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+kbd {
+  padding: 1px 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+
+/* ---- Controls ---------------------------------------------------------- */
 
 button,
 input,
@@ -59,13 +144,42 @@ textarea {
 input[type='text'],
 input[type='url'],
 input[type='number'],
+input[type='password'],
 select,
 textarea {
   min-width: 0;
-  padding: 5px 8px;
+  min-height: 32px;
+  padding: 5px 9px;
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+input:hover:not(:disabled, :focus-visible),
+select:hover:not(:disabled, :focus-visible),
+textarea:hover:not(:disabled, :focus-visible) {
+  border-color: var(--text);
+}
+
+/* The arrow of a list is drawn here so that it looks the same on every system. */
+select {
+  padding-right: 26px;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-position:
+    calc(100% - 14px) 50%,
+    calc(100% - 9px) 50%;
+  background-size: 5px 5px;
+  cursor: pointer;
 }
 
 textarea {
@@ -75,52 +189,256 @@ textarea {
 
 textarea.code,
 input.code {
-  font:
-    12.5px/1.5 ui-monospace,
-    'SF Mono',
-    Menlo,
-    Consolas,
-    monospace;
+  line-height: 1.5;
 }
 
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+input[type='checkbox']:not(.switch) {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
-button {
-  padding: 5px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+input[type='color'] {
+  width: 32px;
+  height: 32px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
   cursor: pointer;
 }
 
-button:hover:not(:disabled) {
-  border-color: var(--muted);
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-button:disabled {
-  opacity: 0.5;
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+:disabled {
   cursor: default;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--panel);
+  color: var(--faint);
+}
+
+/* ---- Buttons ----------------------------------------------------------- */
+
+button {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 12px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+
+button:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--text);
+}
+
+button:active:not(:disabled) {
+  background: var(--sunken);
+}
+
+button:disabled,
+button.danger:disabled,
+button.quiet:disabled {
+  border-color: var(--line);
+  color: var(--faint);
+}
+
+button.quiet:disabled {
+  border-color: transparent;
 }
 
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+button.primary:disabled {
+  background: var(--sunken);
+  border-color: var(--sunken);
+  color: var(--faint);
 }
 
 button.danger {
   color: var(--danger);
 }
 
-button.icon {
-  padding: 3px 8px;
+button.danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
 }
+
+/* A button that does not ask for attention until the pointer is on it. */
+button.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+button.quiet:hover:not(:disabled) {
+  background: var(--sunken);
+  border-color: transparent;
+  color: var(--text);
+}
+
+button.small {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 12.5px;
+}
+
+/* A square button that holds one icon; it always carries an aria-label. */
+button.icon {
+  width: 32px;
+  padding: 0;
+}
+
+button.icon.small {
+  width: 26px;
+}
+
+/* A button that reads as a link inside a sentence. */
+button.link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  color: var(--accent);
+  font-weight: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: normal;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+}
+
+/* ---- Icons ------------------------------------------------------------- */
+
+/* Drawn by icon() in dom.js: one path on a 16 x 16 grid, in the text colour. */
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- Switch ------------------------------------------------------------ */
+
+/* An on/off switch: a checkbox drawn as a track with a knob. */
+input.switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: var(--edge);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+
+input.switch::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  content: '';
+  background: var(--bg);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: transform 0.12s;
+}
+
+input.switch:checked {
+  background: var(--accent);
+}
+
+input.switch:checked::before {
+  transform: translateX(14px);
+}
+
+input.switch:disabled {
+  opacity: 0.5;
+}
+
+/* ---- A choice between a few options, side by side ---------------------- */
+
+.segmented {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  background: var(--sunken);
+  border-radius: 8px;
+}
+
+.segmented button {
+  min-height: 28px;
+  padding: 3px 12px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.segmented button:hover:not(:disabled) {
+  background: none;
+  border-color: transparent;
+  color: var(--text);
+}
+
+.segmented button.on {
+  background: var(--bg);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 10%);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- Small parts ------------------------------------------------------- */
 
 .hint {
   margin: 4px 0 0;
@@ -128,35 +446,10 @@ button.icon {
   font-size: 12.5px;
 }
 
-.notice {
-  padding: 8px 12px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border-radius: var(--radius);
-}
-
-.notice p {
-  margin: 0;
-}
-
-.notice p + p {
-  margin-top: 6px;
-}
-
-.dot {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-}
-
-.tag {
-  flex: none;
-  padding: 1px 7px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 11.5px;
+.problem {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 12.5px;
 }
 
 /* The small upper-case title of a section. */
@@ -165,9 +458,17 @@ button.icon {
   margin: 0;
   color: var(--muted);
   font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
 }
 
 .dot.hollow {
@@ -175,33 +476,109 @@ button.icon {
   border: 2px solid var(--muted);
 }
 
-/* A button that does not ask for attention. */
-button.quiet {
-  padding: 3px 8px;
-  background: none;
-  border-color: transparent;
+.tag {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
   color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-button.quiet:hover:not(:disabled) {
-  border-color: var(--line);
+.tag.accent {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tag.ok {
+  background: var(--ok-bg);
+  border-color: transparent;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.tag.warn {
+  background: var(--warn-bg);
+  border-color: transparent;
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+/* ---- Boxes ------------------------------------------------------------- */
+
+/* A group of related things on a tinted ground. */
+.panel {
+  padding: 14px 16px;
+  background: var(--panel);
+  border-radius: var(--radius-box);
+}
+
+/* Something that stands on its own: outlined, on the page's ground. */
+.card {
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-box);
+}
+
+/* A message that matters now. An icon may come first; the text follows. */
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 12px;
+  background: var(--warn-bg);
+  border-radius: var(--radius);
+  color: var(--warn-text);
+}
+
+.notice .icon {
+  margin-top: 2px;
+}
+
+.notice.danger {
+  background: var(--danger-bg);
   color: var(--text);
 }
 
-/* A button that reads as a link inside a sentence. */
-button.link {
-  padding: 0;
-  background: none;
-  border: 0;
+.notice.danger .icon {
+  color: var(--danger);
+}
+
+.notice.ok {
+  background: var(--ok-bg);
+  color: var(--text);
+}
+
+.notice.ok .icon {
+  color: var(--ok);
+}
+
+.notice.info {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.notice.info .icon {
   color: var(--accent);
-  text-decoration: underline;
+}
+
+.notice p + p {
+  margin-top: 6px;
 }
 
 /* A quiet box for an empty state or an explanation. */
 .callout {
   margin: 0 0 8px;
-  padding: 8px 12px;
-  border: 1px dashed var(--line);
+  padding: 10px 14px;
+  border: 1px dashed var(--edge);
   border-radius: var(--radius);
   color: var(--muted);
 }
@@ -214,23 +591,20 @@ button.link {
 }
 
 button.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   max-width: 100%;
-  padding: 3px 11px;
+  min-height: 28px;
+  padding: 2px 11px;
   overflow: hidden;
-  background: var(--bg);
   border-radius: 999px;
   font-size: 12.5px;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 button.chip.on {
+  background: var(--accent-soft);
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 button.chip .dot {
@@ -238,6 +612,188 @@ button.chip .dot {
   height: 9px;
 }
 
+/* ---- The product's name and mark --------------------------------------- */
+
+.brand {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.brand img {
+  width: 22px;
+  height: 22px;
+}
+
+/* ---- "About" ----------------------------------------------------------- */
+
+/* What the extension can and cannot do: two columns of short lines. */
+.can,
+.cannot {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.can li,
+.cannot li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.can .icon {
+  margin-top: 2px;
+  color: var(--ok);
+}
+
+.cannot .icon {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* A list of links, each with an icon and a line that says where it leads. */
+.links {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links a {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.links a:hover {
+  background: var(--panel);
+}
+
+.links a .icon:first-child {
+  color: var(--accent);
+}
+
+/* (link() adds unseen words after it, so it is the last picture, not the last child.) */
+.links a .icon:last-of-type {
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.links small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* ---- Messages that come and go ----------------------------------------- */
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 14px;
+  max-width: min(560px, calc(100vw - 32px));
+  background: var(--text);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  color: var(--bg);
+  font-weight: 500;
+  transform: translateX(-50%);
+}
+
+/* What a toast offers, "Undo" for example: drawn in the toast's own colours. */
+.toast button {
+  min-height: 26px;
+  padding: 1px 10px;
+  background: none;
+  border-color: currentColor;
+  color: inherit;
+}
+
+.toast button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border-color: currentColor;
+}
+
+.toast button:focus-visible {
+  outline-color: currentColor;
+}
+
+dialog {
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+
+dialog::backdrop {
+  background: rgb(10 14 20 / 45%);
+}
+
+/* Words for a screen reader only, such as what link() adds to a link. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 [hidden] {
   display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* When the system replaces colours, shapes drawn with a background would vanish. */
+@media (forced-colors: active) {
+  .dot,
+  input.switch,
+  input.switch::before {
+    forced-color-adjust: none;
+  }
+
+  input.switch {
+    border-color: ButtonText;
+  }
+
+  /* The drawn arrow is a background, which is dropped here: use the system's. */
+  select {
+    appearance: auto;
+    background-image: none;
+  }
+
+  button.chip.on,
+  .segmented button.on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
