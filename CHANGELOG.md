@@ -35,6 +35,7 @@ First public version.
   the proxy a rule or the mode points at, and know that the browser never sends this device's
   own addresses to a proxy.
 - Problems are shown at the box they are about, in plain words.
+- A page of the options that is opened starts at its top.
 - Keyboard and screen reader support: the focus stays where it was after every change, every
   control has a name, errors and changes of state are announced, and the options page reflows
   to one column in a narrow window.

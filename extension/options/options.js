@@ -357,8 +357,11 @@ function paintDot(dot, profile) {
 
 /** @param {string} id  What the main panel should show. */
 function show(id) {
+  const other = id !== selected;
   selected = id;
   render();
+  // Another page starts at its top, wherever the last one was left.
+  if (other) scrollTo(0, 0);
   // In a narrow window the list is above the page it opens: bring the page up.
   if (matchMedia(NARROW).matches) $('#editor').scrollIntoView({ block: 'start' });
 }
