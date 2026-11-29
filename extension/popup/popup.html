@@ -9,13 +9,25 @@
   </head>
   <body>
     <header class="bar">
-      <h1>LibreProxy</h1>
-      <button id="open-options" type="button" class="quiet">Options</button>
+      <h1 class="brand"><img src="../icons/icon-32.png" alt="" />LibreProxy</h1>
+      <button
+        id="open-options"
+        type="button"
+        class="icon quiet"
+        aria-label="Options"
+        title="Options"
+      ></button>
     </header>
-    <div id="warning" class="notice" hidden></div>
-    <div id="modes" role="radiogroup" aria-label="Mode"></div>
-    <div id="start" class="card" hidden></div>
-    <section id="site" class="card" aria-label="This site" hidden></section>
+    <main>
+      <div id="warning" class="notice" role="alert" hidden></div>
+      <h2 class="label" id="modes-title">Mode</h2>
+      <div id="modes" role="group" aria-labelledby="modes-title"></div>
+      <div id="start" class="panel" hidden></div>
+      <section id="site" class="panel" aria-label="This site" hidden></section>
+    </main>
+    <footer class="foot">
+      <button id="open-about" type="button" class="quiet small"></button>
+    </footer>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

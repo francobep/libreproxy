@@ -1,53 +1,67 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 The LibreProxy authors */
 
+/* The browser decides how high a toolbar popup may be. Nothing in here
+   scrolls by itself, so when there is more than fits there is one scroll
+   bar, the popup's own, and the header stays in view. */
 body {
-  width: 340px;
-  padding: 0 0 8px;
+  width: 360px;
 }
 
 .bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  padding: 10px 8px 6px 14px;
+  justify-content: space-between;
+  padding: 8px 8px 8px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
 }
 
-.bar h1 {
-  margin: 0 auto 0 0;
-  font-size: 15px;
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+main > .label {
+  margin: 0 8px -4px;
 }
 
 #warning {
-  margin: 0 8px 8px;
+  flex-direction: column;
+  gap: 6px;
   font-size: 12.5px;
 }
 
-/* The list scrolls by itself when it is long, so that the part about the
-   site in the tab stays in view. */
+#warning .line {
+  display: flex;
+  gap: 8px;
+}
+
 #modes {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 1px;
-  max-height: 232px;
-  padding: 0 6px;
-  overflow-y: auto;
 }
 
+/* One mode: a mark in its colour, its name, what it does, and a tick when it is the one in force. */
 .mode {
   display: grid;
-  flex: none;
-  grid-template-columns: 12px auto minmax(0, 1fr) 14px;
+  grid-template-columns: 12px auto minmax(0, 1fr) 16px;
   gap: 10px;
-  align-items: baseline;
+  justify-content: stretch;
   width: 100%;
-  padding: 6px 8px;
+  min-height: 30px;
+  padding: 3px 8px;
   background: none;
-  border: 1px solid transparent;
+  border-color: transparent;
+  font-weight: 400;
   text-align: left;
-}
-
-.mode .dot {
-  align-self: center;
 }
 
 .mode:hover:not(:disabled) {
@@ -57,8 +71,12 @@ body {
 
 .mode.active,
 .mode.active:hover:not(:disabled) {
-  background: var(--panel);
-  border-color: var(--line);
+  background: var(--accent-soft);
+}
+
+/* Drawn inside the row, so that the rings of neighbouring rows never overlap. */
+.mode:focus-visible {
+  outline-offset: -2px;
 }
 
 .mode .name,
@@ -69,7 +87,7 @@ body {
 }
 
 .mode .name {
-  max-width: 170px;
+  max-width: 180px;
 }
 
 .mode.active .name {
@@ -78,36 +96,34 @@ body {
 
 .mode .detail {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: right;
 }
 
-.mode .mark {
+.mode .icon {
   color: var(--accent);
-  font-weight: 700;
 }
 
 .separator {
+  flex: none;
   height: 1px;
-  margin: 4px 8px;
+  margin: 3px 8px;
   background: var(--line);
 }
 
-.card {
-  margin: 8px 8px 0;
+.panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
-  background: var(--panel);
-  border-radius: 8px;
-}
-
-.card p {
-  margin: 0 0 8px;
 }
 
 .site-head {
   display: flex;
-  align-items: baseline;
   gap: 8px;
+  align-items: baseline;
+  min-width: 0;
 }
 
 .site-head .host {
@@ -117,11 +133,12 @@ body {
   white-space: nowrap;
 }
 
+/* Where the site goes now: mark, name, and the reason in a few words. */
 .route {
   display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
   min-width: 0;
 }
 
@@ -132,47 +149,65 @@ body {
 
 .route .why {
   overflow: hidden;
+  max-width: 100%;
   color: var(--muted);
   font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chooser {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
+.route button.link {
   font-size: 12.5px;
 }
 
+/* The rule for this site: set apart from the line above, which depends on the mode. */
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
 .chooser select {
-  max-width: 190px;
-  padding: 2px 6px;
+  flex: 1 1 120px;
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: 12.5px;
 }
 
 .chooser .scope {
-  font-weight: 600;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.chips {
-  margin-top: 6px;
+#choice {
+  width: 100%;
+}
+
+.panel .hint {
+  margin: 0;
 }
 
 .site-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
-  margin-top: 10px;
-}
-
-.site-foot .hint {
-  flex: 1 1 100%;
-  margin: 0;
+  align-items: center;
 }
 
 .site-foot .quiet {
   margin-left: auto;
+}
+
+.foot {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: 2px 8px 4px;
+  border-top: 1px solid var(--line);
 }

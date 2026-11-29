@@ -39,6 +39,8 @@ python3 tests/run.py       # end-to-end tests (add --browser edge)
 ```
 
 `npm run format` fixes formatting. CI runs all of the above, on Chrome and Edge, plus CodeQL.
+If you have no Node at hand, send the change anyway: when the formatting check fails, CI prints
+what the formatter would change.
 
 ## Pull requests
 

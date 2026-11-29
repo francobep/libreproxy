@@ -46,7 +46,9 @@ jobs:
         run: npm run typecheck
 
       - name: Formatting
-        run: npm run format:check
+        # When it fails, show what the formatter would change: not everyone who
+        # sends a change has the tools installed.
+        run: npm run format:check || { npx prettier --write . > /dev/null; git --no-pager diff; exit 1; }
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -62,7 +64,7 @@ jobs:
           args: check
 
       - name: Format of the Python tools and tests
-        run: ruff format --check
+        run: ruff format --diff
 
       - name: Licence information (REUSE)
         uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0

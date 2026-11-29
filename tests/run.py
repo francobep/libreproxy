@@ -170,6 +170,15 @@ class Env:
     def problems(self) -> str:
         return self.page.eval("document.querySelector('#problems').innerText")
 
+    def said(self) -> str:
+        """The line that says what just happened (it goes away by itself after a few seconds)."""
+        return self.page.eval("document.querySelector('#status').textContent")
+
+    def focus(self, page: Page | None = None) -> str:
+        """What has the keyboard focus: its id, else its label, else its tag."""
+        find = "(e => e.id || e.getAttribute('aria-label') || e.dataset.id || e.tagName)(document.activeElement)"
+        return (page or self.page).eval(find)
+
     def popup_on(self, tab_suffix: str) -> Page:
         """Clicks the toolbar button over the tab whose address ends in `tab_suffix`; returns the popup."""
         self.browser.click_action(self.ext, tab_suffix)
@@ -214,12 +223,18 @@ def first_run(t: Env) -> None:
     )
     t.shot(page, "options-start.png")
 
-    popup = t.browser.open(f"chrome-extension://{t.ext}/popup/popup.html", width=340, height=420)
+    popup = t.browser.open(f"chrome-extension://{t.ext}/popup/popup.html", width=360, height=330)
     popup.wait("document.querySelectorAll('.mode').length === 3")
     modes = popup.eval("[...document.querySelectorAll('.mode .name')].map(e => e.textContent)")
     expect("with no proxy yet the popup offers Direct, Auto and System", modes, ["Direct", "Auto", "System"])
     active = popup.eval("document.querySelector('.mode.active .name').textContent")
     expect("...and System, which changes nothing, is the mode in force", active, "System")
+    pressed = popup.eval("[...document.querySelectorAll('.mode')].map(e => e.getAttribute('aria-pressed'))")
+    expect("each mode is a button that says whether it is the one in use", pressed, ["false", "false", "true"])
+    footer = popup.eval("document.querySelector('#open-about').textContent")
+    version = json.loads((ROOT / "extension" / "manifest.json").read_text())["version"]
+    wanted = f"LibreProxy {version} · Free software"
+    expect("the popup says which version this is, and that it is free software", footer, wanted)
     t.shot(popup, "popup-empty.png")
     popup.click("#add-proxy")
     name = page.wait("document.querySelector('#editor .name')?.value")
@@ -409,6 +424,38 @@ def generated_pac(t: Env) -> None:
         ["fb", "fb", "fa", "fb", "fb", "fa", None],
     )
 
+    # What the interface says about a route must be what the browser does, skip lists included.
+    web = t.web
+    asked = [f"http://skip.test:{web}/", f"http://localhost:{web}/", "http://unmatched.test/", "http://www.b.test/"]
+    said = t.page.eval(
+        f"""(async () => {{
+          const {{ routeOf }} = await import('/lib/pac.js');
+          const {{ AUTO_PROFILE }} = await import('/lib/model.js');
+          const config = {json.dumps({"profiles": t.profiles, **t.auto})};
+          const answer = (mode) => {json.dumps(asked)}.map((url) => {{
+            const route = routeOf(config, mode, url);
+            return [route.to.id, route.skipped, route.rule];
+          }});
+          return [answer(AUTO_PROFILE), answer(config.profiles[0])];
+        }})()"""
+    )
+    in_auto = [["direct", "list", -1], ["direct", "own", -1], ["fa", "", -1], ["fb", "", 0]]
+    expect("Auto: the answer for a site follows the rules and the chosen proxy's skip list", said[0], in_auto)
+    one_proxy = [["direct", "list", -1], ["direct", "own", -1], ["fa", "", -1], ["fa", "", -1]]
+    expect("one proxy for every site: the answer follows that proxy's skip list", said[1], one_proxy)
+    # ...and the browser agrees, even for a proxy whose list is empty: it never proxies this device's own addresses.
+    bare = fixed("fn", "No list", server("http", t.a), bypass=())
+    lone = {"version": 2, "profiles": [bare], "rules": [], "defaultTarget": "fn"}
+    saved = {"config": t.stored_config(), "activeId": "auto"}
+    for mode, label in (("fn", "one proxy for every site"), ("auto", "Auto")):
+        t.page.eval(f"chrome.storage.local.set({{config: {json.dumps(lone)}, activeId: {json.dumps(mode)}}})")
+        t.goes("http://elsewhere.test/", "A|", f"{label}, with an empty skip list: sites go through the proxy")
+        own = "...but the browser reaches this device's own addresses directly"
+        t.goes(f"http://localhost:{web}/own", "ORIGIN|", own)
+    t.page.eval(f"chrome.storage.local.set({json.dumps(saved)})")
+    t.page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
+    t.goes("http://unmatched.test/back", "A|", "(the settings of the other sections are back)")
+
     typed = [
         "https://WWW.Example.com:8443/path?x=1",
         "*.Example.com",
@@ -466,12 +513,18 @@ def options_page(t: Env) -> None:
     expect("a new proxy opens with the cursor in its host", focused, "Server: host")
     page.type("#editor .name", "Office")
     page.click("#save")
-    check("saving a proxy without a host is refused, with a reason", "needs a host" in t.problems(), t.problems())
+    refused = "enter the server's host" in t.problems()
+    check("saving a proxy without a host is refused, with a reason", refused, t.problems())
     expect("refused changes are not stored", len(t.stored_config()["profiles"]), stored)
+    at_field = page.eval(
+        f"(e => [e.getAttribute('aria-invalid'), document.getElementById(e.getAttribute('aria-describedby')).textContent])"
+        f"(document.querySelector({json.dumps(host)}))"
+    )
+    expect("...and the reason is also at the box itself", at_field, ["true", "Enter the server's host."])
 
     page.type(host, "bad host;x")
     page.click("#save")
-    check("a host with spaces or separators is refused", "bare hostname" in t.problems(), t.problems())
+    check("a host with spaces or separators is refused", "bare host name" in t.problems(), t.problems())
 
     page.type(host, "socks5://tunnel.corp.test")
     fields = json.dumps([protocol, host, port])
@@ -492,6 +545,9 @@ def options_page(t: Env) -> None:
         office,
     )
     expect("save bar disappears after saving", page.eval("document.querySelector('#save-bar').hidden"), True)
+    expect("...and a line says that it was saved", t.said(), "Saved.")
+    waiting = page.eval("document.querySelector('#used-by').textContent")
+    check("a saved proxy that nothing uses says so, with both ways to use it", "not in use yet" in waiting, waiting)
     leftovers = [word for word in ("username", "password", "s3cret") if word in json.dumps(t.stored_config())]
     check("saving stores no login: one planted in the stored settings is gone", not leftovers, leftovers)
     t.shot(page, "options-proxy.png")
@@ -500,6 +556,15 @@ def options_page(t: Env) -> None:
     active = page.wait(f"chrome.storage.local.get('activeId').then(d => d.activeId === {json.dumps(office['id'])})")
     check("a proxy can be put in use for everything from its own page", active)
     expect("...which then says so", page.eval("document.querySelector('#use-mode').textContent"), "In use")
+    expect("...and so does the line about what just happened", t.said(), "Office is now used for every site.")
+    listed = page.eval("document.querySelector('#mode-select').value")
+    expect("the list of modes on the left shows it too", listed, office["id"])
+    page.click("#stop-mode")
+    stopped = page.wait("chrome.storage.local.get('activeId').then(d => d.activeId === 'direct')")
+    check("Stop, next to it, goes Direct", stopped)
+    page.type("#mode-select", office["id"])
+    back = page.wait(f"chrome.storage.local.get('activeId').then(d => d.activeId === {json.dumps(office['id'])})")
+    check("the list of modes on the left puts a mode in use", back)
 
     # The rules of Auto mode.
     page.click("#nav .nav-item[data-id=auto]")
@@ -509,24 +574,48 @@ def options_page(t: Env) -> None:
     page.type(f"[aria-label='Rule {last}: pattern']", "https://WWW.New.test/some/path?q=1")
     shown = page.eval(f"document.querySelector(\"[aria-label='Rule {last}: pattern']\").value")
     expect("an address pasted where a site goes is reduced to the site", shown, "www.new.test")
-    page.type(f"[aria-label='Rule {last}: goes through']", "fb")
+    page.type(f"[aria-label='Rule {last}: where it goes']", "fb")
     page.type("#test-url", "deep.www.new.test/path")
     result = page.eval("document.querySelector('#test-result').textContent")
     expect("the address checker reflects unsaved edits", result, f"Via Brule {last}")
     hit = page.eval("[...document.querySelectorAll('.rule.hit input[type=text]')].map(e => e.value)")
     expect("...and marks the rule that decides", hit, ["www.new.test"])
+    word = page.eval("getComputedStyle(document.querySelector('.rule.hit .match')).display !== 'none'")
+    check("...with a word, not with a colour alone", word)
+    note = page.eval("document.querySelector('#test-note').textContent")
+    assumed = "Checked as https://deep.www.new.test/. On https:// the rules see the site only, never the path."
+    expect("it says which address it checked when none was given in full", note, assumed)
+    page.type("#test-url", f"http://skip.test:{t.web}/")
+    result = page.eval("document.querySelector('#test-result').textContent")
+    skipped = "Directon Via A's skip list (no rule matches, so it would go Via A)"
+    expect("the checker knows a proxy's skip list: such a site goes Direct", result, skipped)
+    page.type("#test-url", "localhost:8080")
+    result = page.eval("document.querySelector('#test-result .to').textContent")
+    expect("...and that the browser never sends this device's own addresses to a proxy", result, "Direct")
+    page.type("#test-url", "deep.www.new.test/path")
 
     page.click("#add-rule")
     page.type(f"[aria-label='Rule {last + 1}: type']", "regex")
     page.type(f"[aria-label='Rule {last + 1}: pattern']", "(unclosed")
     reason = page.eval("document.querySelector('.rule.has-problem .problem')?.textContent ?? ''")
-    pointed_out = "not a valid regular expression" in reason
-    check("a broken regular expression is pointed out while it is typed", pointed_out, reason)
+    pointed_out = reason == "Not a valid regular expression: unterminated group."
+    check("a broken regular expression is pointed out while it is typed, in plain words", pointed_out, reason)
+    box = json.dumps(f"[aria-label='Rule {last + 1}: pattern']")
+    invalid = page.eval(f"document.querySelector({box}).getAttribute('aria-invalid')")
+    expect("...and its box is marked invalid for a screen reader", invalid, "true")
     page.click("#save")
     check("...and cannot be saved", f"Auto rule {last + 1}" in t.problems(), t.problems())
+    page.eval("document.querySelector(\".rule.has-problem [title='Remove rule']\").focus()")
     page.click(".rule.has-problem [title='Remove rule']")
+    expect("removing a rule leaves the focus on the rule next to it", t.focus(), f"Rule {last}: remove rule")
+    page.eval(f"document.querySelector(\"[aria-label='Rule {last}: move up']\").focus()")
+    page.click(f"[aria-label='Rule {last}: move up']")
+    expect("moving a rule keeps the focus on that rule's button", t.focus(), f"Rule {last - 1}: move up")
+    page.click(f"[aria-label='Rule {last - 1}: move down']")
 
     page.click("#add-several")
+    opened = page.eval("document.querySelector('#add-several').ariaExpanded")
+    expect("the button says that its panel is open", opened, "true")
     page.type("#bulk-sites", "one.bulk.test\nhttps://two.bulk.test/x, one.bulk.test\nb.test\n")
     page.type("#bulk [aria-label='Where the new rules go']", "fb")
     page.click("#bulk-add")
@@ -543,6 +632,33 @@ def options_page(t: Env) -> None:
     page.type("#test-url", "http://mixed.test/api/v1")
     t.shot(page, "options-rules.png")
     page.type("#test-url", "")
+
+    # About: what this is, which version, and where its source is.
+    page.click(".sidebar .nav-item[data-id=about]")
+    manifest = json.loads((ROOT / "extension" / "manifest.json").read_text())
+    shown = page.eval("document.querySelector('#about-version').textContent")
+    expect("About shows the version of the manifest", shown, manifest["version"])
+    footer = page.eval("document.querySelector('#version').textContent")
+    wanted = f"LibreProxy {manifest['version']} · GPL-3.0-or-later"
+    expect("...and so does the line under the list on the left", footer, wanted)
+    links = page.eval("[...document.querySelectorAll('#editor a')].map(a => [a.href, a.target, a.rel])")
+    allowed = page.eval("import('/lib/links.js').then(m => Object.values(m.LINKS))")
+    odd = [link for link in links if link[0] not in allowed or link[1:] != ["_blank", "noopener noreferrer"]]
+    check(
+        "every link leads to one of the project's own pages, in a new tab that is told nothing",
+        len(links) == 10 and not odd and all(address.startswith("https://") for address in allowed),
+        odd or links,
+    )
+    refused = page.eval(
+        "import('/lib/dom.js').then(m => { try { m.link('javascript:alert(1)', 'x'); return 'allowed'; }"
+        " catch (e) { return e.message; } })"
+    )
+    check("the link builder refuses anything that is not an https address", "not an https address" in refused, refused)
+    licence = page.eval("document.querySelector('#licence-note').textContent")
+    free = "GNU General Public License, version 3 or later" in licence
+    check("About says under which licence it is free software", free, licence)
+    t.shot(page, "options-about.png")
+    page.click(".sidebar .nav-item[data-id=auto]")
 
 
 def backup_round_trip(t: Env) -> None:
@@ -561,7 +677,7 @@ def backup_round_trip(t: Env) -> None:
 
     page.click("#nav .nav-item[data-id=fb]")
     page.click("#delete-profile")
-    warned = page.eval("document.querySelector('#confirm-message').textContent")
+    warned = page.eval("document.querySelector('#confirm-detail').textContent")
     check("deleting a proxy that rules use says what will happen to them", "will go Direct" in warned, warned)
     page.click("#confirm-ok")
     page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
@@ -577,11 +693,16 @@ def backup_round_trip(t: Env) -> None:
 
     set_file_input(page, "#import-file", str(backup))
     page.wait("document.querySelector('#confirm-dialog').open")
+    effect = page.eval("document.querySelector('#confirm-detail').textContent")
+    wanted = "Auto is in use: the rules in this file decide where sites go as soon as you confirm."
+    expect("with Auto in use, restoring says that the file's rules will decide at once", effect, wanted)
     page.click("#confirm-ok")
     restored = page.wait("chrome.storage.local.get('config').then(d => d.config.profiles.length === 7 && d.config)")
     expect("importing the backup restores everything", restored, before)
     active = page.eval("chrome.storage.local.get('activeId').then(d => d.activeId)")
     expect("importing keeps the mode that is in force", active, "auto")
+    said = page.wait("document.querySelector('#status').textContent")
+    check("...and says what was restored, and that the mode did not change", "Mode unchanged: Auto." in said, said)
 
     shown = "!document.querySelector('#message').hidden && document.querySelector('#message').textContent"
     junk = Path(t.downloads) / "junk.json"
@@ -589,6 +710,12 @@ def backup_round_trip(t: Env) -> None:
     set_file_input(page, "#import-file", str(junk))
     message = page.wait(shown)
     check("a foreign file is rejected with a message", "not a LibreProxy backup" in message, message)
+
+    renamed = Path(t.downloads) / "backup.txt"
+    renamed.write_text(backup.read_text())
+    set_file_input(page, "#import-file", str(renamed))
+    message = page.wait(f"(t => t.includes('.json') && t)({shown})")
+    check("a file whose name does not end in .json is refused, whatever it holds", "ends in .json" in message, message)
 
     huge = Path(t.downloads) / "huge.json"
     huge.write_bytes(b" " * 20_000_001)
@@ -616,7 +743,7 @@ def toolbar_popup(t: Env) -> None:
     """The real toolbar popup, opened by the browser over a web page."""
     page, web = t.page, t.web
     route_now = "[document.querySelector('#route .to').textContent, document.querySelector('#route .why').textContent]"
-    chosen = "document.querySelector('#choices .chip.on').textContent"
+    chosen = "document.querySelector('#choice').selectedOptions[0].textContent"
     first_rule = "chrome.storage.local.get('config').then(d => [d.config.rules[0].pattern, d.config.rules[0].target])"
 
     def shows(popup: Page, name: str, wanted: list[str]) -> None:
@@ -645,16 +772,19 @@ def toolbar_popup(t: Env) -> None:
     real = t.popup_on("/cart")
     host = real.eval("document.querySelector('#site .host').textContent")
     expect("a click on the toolbar button lends the popup the tab's address", host, "www.shop.test")
-    shows(real, "the popup says where the site goes now, and why", ["Via A", "no rule for this site"])
-    labels = real.eval("[...document.querySelectorAll('#choices .chip')].map(e => e.textContent)")
+    shows(real, "the popup says where the site goes now, and why", ["Via A", "no rule matches"])
+    labels = real.eval("[...document.querySelectorAll('#choice option')].map(e => e.textContent)")
     check(
         "it offers Direct and every proxy and script for this site, with none chosen yet",
-        labels[:3] == ["No rule", "Direct", "Via A"] and len(labels) == 9 and real.eval(chosen) == "No rule",
+        labels[:3] == ["None", "Direct (no proxy)", "Via A"] and len(labels) == 9 and real.eval(chosen) == "None",
         labels,
     )
-    real.click("#choices .chip[data-target=fb]")
-    t.goes(f"http://www.shop.test:{web}/checkout", "B|", "one click sends the site through a proxy")
-    shows(real, "...and the popup shows the new route", ["Via B", "rule: shop.test"])
+    one_bar = "document.documentElement.scrollWidth <= innerWidth && !document.querySelector('#modes').scrollTop"
+    check("the popup has one scroll bar at most: nothing in it scrolls by itself", real.eval(one_bar))
+    real.type("#choice", "fb")
+    t.goes(f"http://www.shop.test:{web}/checkout", "B|", "one choice sends the site through a proxy")
+    shows(real, "...and the popup shows the new route", ["Via B", "rule 1: shop.test"])
+    expect("...with the focus still on the list that was used", t.focus(real), "choice")
     first_is("the rule is about the site, without www, and goes first", ["shop.test", "fb"])
     page.click("#nav .nav-item[data-id=auto]")
     shown = page.wait("document.querySelector(\"[aria-label='Rule 1: pattern']\")?.value")
@@ -675,29 +805,73 @@ def toolbar_popup(t: Env) -> None:
     scopes = real.eval("[...document.querySelectorAll('#scope option')].map(e => e.value)")
     above = ["app.eu.shop.test", "eu.shop.test", "shop.test"]
     expect("for a deeper host the choice can be about any site above it", scopes, above)
-    shows(real, "a rule for the site above already covers it", ["Via B", "rule: shop.test"])
-    expect("...while the host itself has no rule of its own", real.eval(chosen), "No rule")
-    real.click("#choices .chip[data-target=direct]")
-    own = ["Direct", "rule: app.eu.shop.test"]
-    shows(real, "a choice for the host wins over the rule for the site above", own)
+    shows(real, "a rule for the site above already covers it", ["Via B", "decided by rule 1: shop.test"])
+    expect("...while the host itself has no rule of its own", real.eval(chosen), "None")
+    real.type("#choice", "direct")
+    shows(real, "a choice for the host wins over the rule for the site above", ["Direct", "rule 1: app.eu.shop.test"])
     real.type("#scope", "shop.test")
     expect("the rule for the site above is still there", real.eval(chosen), "Via B")
-    real.click("#choices .chip[data-target=fs]")
-    shows(real, "changing it does not override the more specific choice", own)
+    real.type("#choice", "fs")
+    still = ["Direct", "decided by rule 1: app.eu.shop.test"]
+    shows(real, "changing it does not override the more specific choice", still)
     first_is("...and keeps the rule where it was", ["app.eu.shop.test", "direct"])
     real.type("#scope", "app.eu.shop.test")
-    real.click("#choices .chip[data-target='']")
-    shows(real, "No rule removes the host's own rule", ["Via SOCKS5", "rule: shop.test"])
+    real.type("#choice", "")
+    shows(real, "None removes the host's own rule", ["Via SOCKS5", "decided by rule 1: shop.test"])
 
+    real.click("#show-rule")
+    shown = page.wait("document.querySelector('.rule.shown [data-act=pattern]')?.value")
+    expect("Show rule opens the options page on the rule that decides", shown, "shop.test")
+    eventually(t.browser.targets, lambda found: not any(i["url"].endswith("/popup.html") for i in found))
+    t.browser.send("Page.bringToFront", session=deep.session)  # the options page came to the front
+    real = t.popup_on(f"app.eu.shop.test:{web}/")
+
+    real.eval("document.querySelector('.mode[data-id=direct]').focus()")
     real.click(".mode[data-id=direct]")
     t.goes(f"http://anything.test:{web}/direct", "ORIGIN|", "choosing a mode in the popup applies it")
     shows(real, "...and the popup, still open, shows it", ["Direct", "no proxy is in use"])
+    expect("...with the focus still on the mode that was chosen", t.focus(real), "direct")
+    before = real.eval("document.querySelector('#rule-note').textContent")
+    wanted = "A rule takes effect in Auto mode. Now no proxy is in use."
+    expect("outside Auto mode the popup says so before anything is chosen", before, wanted)
     real.type("#scope", "shop.test")
-    waiting = real.eval("document.querySelector('#site .hint')?.textContent")
-    wanted = "The choice above takes effect in Auto mode."
-    expect("outside Auto mode the popup says that the site's rule is waiting", waiting, wanted)
+    waiting = real.eval("[...document.querySelectorAll('#site .hint')].map(e => e.textContent)")
+    wanted = [
+        "Saved, but not in force: no proxy is in use.",
+        "Then shop.test goes through Via SOCKS5 and every other site goes through Via A.",
+    ]
+    expect("...and that the site's rule is waiting, and what Auto mode would do", waiting, wanted)
     real.click("#use-auto")
     t.goes("http://www.shop.test/", "S|www.shop.test:80", "...and switches to Auto mode with one click")
+    t.close_popup(real)
+
+    # One proxy for every site: a site on that proxy's skip list goes Direct, and the popup says so.
+    t.activate("fa")
+    skipped = t.browser.open(f"http://skip.test:{web}/page")
+    t.browser.send("Page.bringToFront", session=skipped.session)
+    real = t.popup_on("/page")
+    shows(real, "the popup knows the skip list of the proxy in use", ["Direct", "on Via A's skip list"])
+    t.goes(f"http://skip.test:{web}/really", "ORIGIN|", "...which is what the browser does")
+    real.click("#open-about")
+    version = page.wait("document.querySelector('#about-version')?.textContent")
+    manifest = json.loads((ROOT / "extension" / "manifest.json").read_text())
+    expect("the popup's last line opens About", version, manifest["version"])
+    eventually(t.browser.targets, lambda found: not any(i["url"].endswith("/popup.html") for i in found))
+    skipped.close()
+
+    # With a few proxies the choices are buttons, one click each.
+    few = {"version": 2, "profiles": t.profiles[:2], "rules": [], "defaultTarget": "direct"}
+    page.eval(f"chrome.storage.local.set({{config: {json.dumps(few)}, activeId: 'auto'}})")
+    page.wait("document.querySelectorAll('#nav .nav-item').length === 3")
+    t.browser.send("Page.bringToFront", session=deep.session)
+    real = t.popup_on(f"app.eu.shop.test:{web}/")
+    labels = real.eval("[...document.querySelectorAll('#choices .chip')].map(e => e.textContent)")
+    expect("with five choices or fewer they are buttons", labels, ["None", "Direct", "Via A", "Via B"])
+    real.eval("document.querySelector('#choices .chip[data-target=fb]').focus()")
+    real.click("#choices .chip[data-target=fb]")
+    shows(real, "...and one click writes the rule", ["Via B", "rule 1: app.eu.shop.test"])
+    pressed = real.eval("document.activeElement.getAttribute('aria-pressed') + document.activeElement.dataset.target")
+    expect("...leaving the focus on the button, which now says it is pressed", pressed, "truefb")
     t.close_popup(real)
 
     other = t.browser.open(f"http://www.bank.test:{web}/account")
@@ -715,6 +889,20 @@ def hardening(t: Env) -> None:
         not t.browser.problems,
         t.browser.problems,
     )
+
+    # A mode that cannot be applied must not look as if it were in force.
+    saved = page.eval("chrome.storage.local.get(['config', 'activeId'])")
+    broken = fixed("fz", "Broken", {"scheme": "http", "host": "", "port": 8080})
+    stuck = {"version": 2, "profiles": [broken], "rules": [], "defaultTarget": "direct"}
+    page.eval(f"chrome.storage.local.set({{config: {json.dumps(stuck)}, activeId: 'fz'}})")
+    title = page.wait("chrome.action.getTitle({}).then(t => t.includes('Broken') && t)")
+    failed = "could not be applied" in title
+    check("a mode that could not be applied is shown as failed in the toolbar, not as in use", failed, title)
+    logged = eventually(lambda: [entry for entry in t.browser.problems if "could not apply" in str(entry)], bool)
+    check("...and the failure is logged", bool(logged), t.browser.problems)
+    page.eval(f"chrome.storage.local.set({json.dumps(saved)})")
+    page.wait("chrome.action.getTitle({}).then(t => !t.includes('Broken'))")
+    t.browser.problems.clear()
 
     hostile = {
         "profiles": [

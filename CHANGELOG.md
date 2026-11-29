@@ -20,9 +20,22 @@ First public version.
   at once.
 - One click per site: the popup shows where the site in the current tab goes and sends it
   through any proxy, for that host or a site above it, then offers to reload the tab.
-- First steps in the options page and in the popup while there is no proxy yet.
+- First steps in the options page and in the popup while there is no proxy yet, and, on a
+  proxy that nothing uses yet, the two ways to use it.
 - A keyboard shortcut that opens the popup.
-- Export and import of everything as one JSON file.
+- Saving and restoring everything as one JSON backup file.
+- "About" in the options page: the version, what the extension can and cannot do, what it
+  stores, and links to the source, the documents and the list of issues. The popup and the
+  options page show the version.
+- The mode in use can be changed, and stopped, from the options page.
+- A line that says what just happened after every change: saved, in use, restored.
+- Answers that match what the browser does: the popup and the checker apply the skip list of
+  the proxy a rule or the mode points at, and know that the browser never sends this device's
+  own addresses to a proxy.
+- Problems are shown at the box they are about, in plain words.
+- Keyboard and screen reader support: the focus stays where it was after every change, every
+  control has a name, errors and changes of state are announced, and the options page reflows
+  to one column in a narrow window.
 
 ### Security
 
@@ -36,4 +49,10 @@ First public version.
   through `activeTab`, only after a click on the toolbar button.
 - The extension makes no network request: the content security policy allows no connection, and
   PAC scripts are only ever pasted, never downloaded.
-- Imported files are size-limited and can never change the mode that is in force.
+- Restored files are size-limited, must be named `.json`, and can never put a mode of their
+  choosing in use. When restoring changes what the mode in use does (the rules of Auto, or the
+  proxy in use itself), the confirmation says so.
+- Links out of the extension are made in one place, accept only `https://` addresses, and may
+  lead only to the project's own pages: the audit holds the list.
+- When a mode cannot be applied, the toolbar icon and its title show the failure instead of the
+  mode that was asked for.

@@ -45,6 +45,7 @@ POLICY = {
         "proxy.settings.clear",
         "proxy.settings.get",
         "proxy.settings.set",
+        "runtime.getManifest",
         "runtime.onInstalled.addListener",
         "runtime.onStartup.addListener",
         "runtime.openOptionsPage",
@@ -55,6 +56,20 @@ POLICY = {
         "storage.session.set",
         "tabs.query",
         "tabs.reload",
+    ],
+    # Where a link in the extension's pages may lead: the project's own pages and
+    # nowhere else. A link is followed only when a person clicks it.
+    "links": [
+        "https://github.com/francobep/libreproxy",
+        "https://github.com/francobep/libreproxy/blob/main/CHANGELOG.md",
+        "https://github.com/francobep/libreproxy/blob/main/CONTRIBUTING.md",
+        "https://github.com/francobep/libreproxy/blob/main/LICENSE",
+        "https://github.com/francobep/libreproxy/blob/main/PRIVACY.md",
+        "https://github.com/francobep/libreproxy/blob/main/SECURITY.md",
+        "https://github.com/francobep/libreproxy/blob/main/docs/AUDIT.md",
+        "https://github.com/francobep/libreproxy/blob/main/docs/PERMISSIONS.md",
+        "https://github.com/francobep/libreproxy/blob/main/docs/THREAT-MODEL.md",
+        "https://github.com/francobep/libreproxy/issues",
     ],
     # Files allowed to make a network request: none. The content security
     # policy above has no connect-src, so the browser would refuse one anyway.
@@ -109,6 +124,9 @@ NOT_A_LOCAL_STATIC_IMPORT = re.compile(
 
 # Something that could hold, ask for or send a login. Comments may use the words; code and pages may not.
 LOGIN = re.compile(r"\b(username|password|authCredentials|onAuthRequired)\b", re.IGNORECASE)
+
+# Ways to make a link or go somewhere without link() in lib/dom.js.
+LINK_MAKING = r"\.href\s*=(?!=)|\bwindow\s*\.\s*open\b|\blocation\s*\.\s*(assign|replace|href)\b|createElement\(\s*['\"]a['\"]"
 
 # A browser's name as a word. The lower-case "chrome." of the extension API does not match.
 BROWSER_NAME = re.compile(r"\b(Chrome|Chromium|Edge|Firefox|Safari|Opera|Brave)\b")
@@ -245,6 +263,14 @@ def audit_javascript() -> None:
         if any(NOT_A_LOCAL_STATIC_IMPORT.search(line) for line in code_lines(text))
     ]
     check("modules are imported statically, from this folder only", not remote, remote)
+
+    listed = sorted(re.findall(r"'(https?://[^']*)'", scripts.get("lib/links.js", "")))
+    check("the pages link only to the addresses in the policy", listed == sorted(POLICY["links"]), listed)
+    code = {name: "\n".join(code_lines(text)) for name, text in scripts.items() if name != "lib/dom.js"}
+    loose = [name for name, text in code.items() if re.search(r"\blink\s*\((?!\s*LINKS\.\w+\s*[,)])", text)]
+    check("every link out of the extension is one of those", not loose, loose)
+    makers = [name for name, text in code.items() if re.search(LINK_MAKING, text)]
+    check("only the DOM builder can make a link or open a window", not makers, makers)
 
 
 class PageScan(HTMLParser):

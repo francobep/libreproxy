@@ -13,7 +13,7 @@
 //     the generated script, so it must be trusted like any PAC script (see
 //     docs/THREAT-MODEL.md).
 
-import { cleanSite } from './model.js';
+import { DIRECT_PROFILE, cleanSite, findProfile } from './model.js';
 
 /**
  * @typedef {import('./model.js').Server} Server
@@ -21,6 +21,7 @@ import { cleanSite } from './model.js';
  * @typedef {import('./model.js').Profile} Profile
  * @typedef {import('./model.js').FixedProfile} FixedProfile
  * @typedef {import('./model.js').AutoRules} AutoRules
+ * @typedef {import('./model.js').Config} Config
  */
 
 /**
@@ -356,9 +357,30 @@ export function buildAutoPac(profile, lookup) {
 }
 
 /**
+ * An address as the browser hands it to proxy rules: for https:// and wss://
+ * only the origin is visible, never the path or query.
+ *
+ * @param {string} rawUrl
+ * @returns {{ host: string, seen: string } | null}  Null when it is not an
+ *   address. `host` has no brackets around an IPv6 address.
+ */
+function asRulesSeeIt(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const hidesPath = url.protocol === 'https:' || url.protocol === 'wss:';
+  const seen = hidesPath
+    ? `${url.protocol}//${url.host}/`
+    : `${url.protocol}//${url.host}${url.pathname}${url.search}`;
+  return { host: url.hostname.replace(/^\[|\]$/g, ''), seen };
+}
+
+/**
  * Which rule an address hits in Auto mode. Mirrors what the browser hands to
- * a PAC script: for https:// and wss:// only the origin is visible, never the
- * path or query.
+ * a PAC script (see asRulesSeeIt()).
  *
  * @param {AutoRules} profile
  * @param {string} rawUrl
@@ -366,26 +388,100 @@ export function buildAutoPac(profile, lookup) {
  *   matched and the default applies; null means the address cannot be parsed.
  */
 export function resolveAuto(profile, rawUrl) {
-  let url;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  const hidesPath = url.protocol === 'https:' || url.protocol === 'wss:';
-  const pacUrl = hidesPath
-    ? `${url.protocol}//${url.host}/`
-    : `${url.protocol}//${url.host}${url.pathname}${url.search}`;
-
+  const address = asRulesSeeIt(rawUrl);
+  if (!address) return null;
   for (const [index, rule] of profile.rules.entries()) {
     if (!rule.enabled) continue;
     const compiled = compileRule(rule);
     if (!compiled) continue;
-    const subject = compiled.on === 'url' ? pacUrl : host;
+    const subject = compiled.on === 'url' ? address.seen : address.host;
     if (new RegExp(compiled.source, compiled.flags).test(subject)) {
       return { index, target: rule.target };
     }
   }
   return { index: -1, target: profile.defaultTarget };
+}
+
+/**
+ * Whether the browser reaches this host directly whatever proxy is set: the
+ * device's own names and addresses, and link-local addresses. The browser
+ * does this by itself, for fixed servers and for PAC scripts alike (the
+ * tests check it against the real thing).
+ *
+ * @param {string} host  Without brackets.
+ * @returns {boolean}
+ */
+function isOwnAddress(host) {
+  const name = host.toLowerCase().replace(/\.$/, '');
+  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+  if (/^127\.\d+\.\d+\.\d+$/.test(name) || /^169\.254\.\d+\.\d+$/.test(name)) return true;
+  return name === '::1' || /^fe[89ab][0-9a-f]:/.test(name);
+}
+
+/**
+ * Whether a proxy's own skip list sends this address direct. It runs the
+ * very function the generated PAC script runs, over the same parsed list.
+ *
+ * @param {FixedProfile} profile
+ * @param {{ host: string, seen: string }} address
+ * @returns {boolean}
+ */
+function onSkipList(profile, address) {
+  const { local, hosts, cidrs } = compileBypass(profile.bypass);
+  /** @type {PacBypassTable['hosts']} */
+  const patterns = hosts.map(({ source, scheme, port }) => [new RegExp(source, 'i'), scheme, port]);
+  return pacBypass({ local, hosts: patterns, cidrs }, address.seen, address.host);
+}
+
+/**
+ * Where a request ends up, and how that was decided.
+ *
+ * @typedef {object} Route
+ * @property {Profile} to  A proxy, a script, Direct or System.
+ * @property {number} rule  The Auto rule that decided, counted from 0, or -1.
+ * @property {'' | 'list' | 'own'} skipped  Why it goes direct although a proxy
+ *   was chosen: the address is on that proxy's skip list, or it is one of
+ *   this device's own addresses, which the browser never sends to a proxy.
+ * @property {Profile | null} past  The proxy or script that was skipped.
+ * @property {string} seen  The address as proxy rules see it.
+ */
+
+/**
+ * Where a request for an address goes while `mode` is in force: the answer
+ * the address checker and the popup show. It follows the generated PAC
+ * script and the browser's fixed-server settings step by step, skip lists
+ * included, so that what the interface says is what happens.
+ *
+ * @param {Config} config
+ * @param {Profile} mode  The mode in force.
+ * @param {string} rawUrl
+ * @returns {Route | null}  Null when `rawUrl` is not an address.
+ */
+export function routeOf(config, mode, rawUrl) {
+  const address = asRulesSeeIt(rawUrl);
+  if (!address) return null;
+  const { seen } = address;
+  /** @type {Route} */
+  const plain = { to: mode, rule: -1, skipped: '', past: null, seen };
+  if (mode.type === 'direct' || mode.type === 'system') return plain;
+
+  let chosen = mode;
+  let rule = -1;
+  if (mode.type === 'auto') {
+    const hit = resolveAuto(config, rawUrl);
+    if (!hit) return null;
+    rule = hit.index;
+    chosen = findProfile(config, hit.target) ?? DIRECT_PROFILE;
+    if (chosen.type === 'direct') return { ...plain, to: chosen, rule };
+  }
+  // "<-loopback>" in a list given to the browser switches its own exception
+  // off. A PAC script has no such list, so in Auto mode it always applies.
+  const keepsOwn = mode.type === 'fixed' && mode.bypass.includes('<-loopback>');
+  if (isOwnAddress(address.host) && !keepsOwn) {
+    return { to: DIRECT_PROFILE, rule, skipped: 'own', past: chosen, seen };
+  }
+  if (chosen.type === 'fixed' && onSkipList(chosen, address)) {
+    return { to: DIRECT_PROFILE, rule, skipped: 'list', past: chosen, seen };
+  }
+  return { ...plain, to: chosen, rule };
 }

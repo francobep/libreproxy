@@ -10,7 +10,7 @@
 // the current tab for as long as that tab stays on the same site. Without
 // the address the part about the site simply stays hidden.
 
-import { $, flatten, h } from '../lib/dom.js';
+import { $, flatten, h, icon } from '../lib/dom.js';
 import {
   AUTO_PROFILE,
   DIRECT_PROFILE,
@@ -22,7 +22,7 @@ import {
   normalizeConfig,
   ruleTargets,
 } from '../lib/model.js';
-import { resolveAuto } from '../lib/pac.js';
+import { resolveAuto, routeOf } from '../lib/pac.js';
 import { loadAll } from '../lib/store.js';
 
 /**
@@ -77,7 +77,8 @@ function ruleAbout(from, site) {
 /**
  * A note for the options page about what to show, then the page itself.
  *
- * @param {'' | 'new-proxy' | 'rules'} intent
+ * @param {string} intent  '' for nothing in particular, "new-proxy", "rules",
+ *   "about", or "rule:" and the id of the rule to point at.
  */
 async function openOptions(intent) {
   await chrome.storage.session.set({ intent: intent || null });
@@ -86,6 +87,17 @@ async function openOptions(intent) {
 }
 
 // ---------------------------------------------------------------------- modes
+
+/**
+ * A dot in the colour of a mode; a ring for Direct.
+ *
+ * @param {Profile} profile
+ * @returns {HTMLElement}
+ */
+function dotFor(profile) {
+  if (profile.type === 'direct') return h('span', { class: 'dot hollow' });
+  return h('span', { class: 'dot', style: { background: profile.color } });
+}
 
 /** @param {string} id */
 async function choose(id) {
@@ -96,27 +108,28 @@ async function choose(id) {
   await chrome.storage.local.set({ activeId: id });
 }
 
-/** @param {Profile} profile */
+/**
+ * One mode. A click puts it in force at once, so these are plain buttons
+ * that say whether they are pressed, not a list to move through with the
+ * arrow keys.
+ *
+ * @param {Profile} profile
+ */
 function modeRow(profile) {
   const active = profile.id === activeId;
-  const dot =
-    profile.type === 'direct'
-      ? h('span', { class: 'dot hollow' })
-      : h('span', { class: 'dot', style: { background: profile.color } });
   return h(
     'button',
     {
       type: 'button',
-      role: 'radio',
       class: 'mode' + (active ? ' active' : ''),
-      'aria-checked': String(active),
+      'aria-pressed': String(active),
       dataset: { id: profile.id },
       onclick: () => void choose(profile.id),
     },
-    dot,
+    dotFor(profile),
     h('span', { class: 'name' }, profile.name),
     h('span', { class: 'detail' }, describeProfile(profile, config)),
-    h('span', { class: 'mark', 'aria-hidden': 'true' }, active ? '✓' : ''),
+    active ? icon('check') : h('span'),
   );
 }
 
@@ -129,8 +142,6 @@ function renderModes() {
     separator(),
     modeRow(SYSTEM_PROFILE),
   );
-  // In a long list the mode in force may be out of sight.
-  $('#modes').querySelector('.active')?.scrollIntoView({ block: 'nearest' });
 
   const start = $('#start');
   start.hidden = config.profiles.length > 0;
@@ -141,14 +152,19 @@ function renderModes() {
       'Add a proxy to send your traffic through it: all of it, or only the sites you pick.',
     ),
     h(
-      'button',
-      {
-        type: 'button',
-        class: 'primary',
-        id: 'add-proxy',
-        onclick: () => void openOptions('new-proxy'),
-      },
-      'Add a proxy',
+      'div',
+      { class: 'site-foot' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'primary',
+          id: 'add-proxy',
+          onclick: () => void openOptions('new-proxy'),
+        },
+        icon('plus'),
+        'Add a proxy',
+      ),
     ),
   );
 }
@@ -156,21 +172,43 @@ function renderModes() {
 // ------------------------------------------------------------------ this site
 
 /**
- * Where the tab's site goes right now, and why.
+ * What the mode in force does, as the end of a sentence.
+ *
+ * @param {Profile} mode
+ * @returns {string}
+ */
+function inForce(mode) {
+  if (mode.type === 'direct') return 'no proxy is in use';
+  if (mode.type === 'system') return "the browser's own settings are in use";
+  if (mode.type === 'pac') return `the script ${mode.name} decides for every site`;
+  return `${mode.name} is used for every site`;
+}
+
+/**
+ * Where the tab's site goes right now, and why. The answer comes from
+ * routeOf(), which follows what the browser does, skip lists included.
  *
  * @param {URL} url
- * @returns {{ to: Profile, why: string }}
+ * @returns {{ to: Profile, why: string, rule: Rule | null }}
  */
 function routeNow(url) {
   const mode = findProfile(config, activeId) ?? SYSTEM_PROFILE;
-  if (mode.type === 'direct') return { to: mode, why: 'no proxy is in use' };
-  if (mode.type === 'system') return { to: mode, why: 'the browser decides' };
-  if (mode.type === 'pac') return { to: mode, why: 'the script decides' };
-  if (mode.type === 'fixed') return { to: mode, why: 'everything goes there' };
-  const hit = resolveAuto(config, url.href);
-  const to = findProfile(config, hit?.target ?? DIRECT_PROFILE.id) ?? DIRECT_PROFILE;
-  const rule = hit && hit.index >= 0 ? config.rules[hit.index] : null;
-  return { to, why: rule ? `rule: ${rule.pattern}` : 'no rule for this site' };
+  const route = routeOf(config, mode, url.href);
+  if (!route) return { to: mode, why: '', rule: null };
+  const rule = route.rule >= 0 ? config.rules[route.rule] : null;
+  const { to } = route;
+  if (route.skipped === 'own') return { to, why: 'an address of this device', rule };
+  if (route.skipped === 'list') return { to, why: `on ${route.past?.name}'s skip list`, rule };
+  if (rule) {
+    const own = rule === ruleAbout(config, scope);
+    const number = `rule ${route.rule + 1}: ${rule.pattern}`;
+    return { to, why: own ? number : `decided by ${number}`, rule };
+  }
+  if (mode.type === 'auto') return { to, why: 'no rule matches', rule };
+  if (mode.type === 'direct') return { to, why: 'no proxy is in use', rule };
+  if (mode.type === 'system') return { to, why: 'the browser decides', rule };
+  if (mode.type === 'pac') return { to, why: 'the script decides', rule };
+  return { to, why: 'used for every site', rule };
 }
 
 /**
@@ -222,9 +260,9 @@ async function setRoute(target) {
  * @param {string} label
  * @param {string | null} target
  * @param {string | null} chosen
- * @param {string} [color]
+ * @param {Profile} [profile]
  */
-function chip(label, target, chosen, color) {
+function chip(label, target, chosen, profile) {
   const on = target === chosen;
   return h(
     'button',
@@ -235,8 +273,40 @@ function chip(label, target, chosen, color) {
       dataset: { target: target ?? '' },
       onclick: () => void setRoute(target),
     },
-    color && h('span', { class: 'dot', style: { background: color } }),
+    profile && dotFor(profile),
     label,
+  );
+}
+
+/**
+ * The choice of where `scope` goes in Auto mode: one button each while they
+ * fit on two lines, a list beyond that.
+ *
+ * @param {string | null} chosen
+ */
+function choices(chosen) {
+  const targets = ruleTargets(config);
+  const label = `Where ${scope} goes in Auto mode`;
+  if (targets.length > 5) {
+    return h(
+      'select',
+      {
+        id: 'choice',
+        value: chosen ?? '',
+        'aria-label': label,
+        onchange: (event) => void setRoute(event.currentTarget.value || null),
+      },
+      h('option', { value: '' }, 'None'),
+      targets.map((item) =>
+        h('option', { value: item.id }, item.type === 'direct' ? 'Direct (no proxy)' : item.name),
+      ),
+    );
+  }
+  return h(
+    'div',
+    { class: 'chips', id: 'choices', role: 'group', 'aria-label': label },
+    chip('None', null, chosen),
+    targets.map((item) => chip(item.name, item.id, chosen, item)),
   );
 }
 
@@ -248,8 +318,11 @@ function renderSite() {
   const scopes = siteScopes(url.hostname);
   if (!scopes.includes(scope)) scope = scopes[0] ?? '';
   const now = routeNow(url);
-  const chosen = ruleAbout(config, scope)?.target ?? null;
-  const inAuto = activeId === AUTO_PROFILE.id;
+  const own = ruleAbout(config, scope);
+  const chosen = own?.target ?? null;
+  const mode = findProfile(config, activeId) ?? SYSTEM_PROFILE;
+  const inAuto = mode.type === 'auto';
+  const shown = now.rule;
 
   const where =
     scopes.length > 1
@@ -258,20 +331,33 @@ function renderSite() {
           {
             id: 'scope',
             value: scope,
-            'aria-label': 'Site the choice is about',
+            'aria-label': 'Site the rule is about',
             onchange: (event) => {
               scope = event.currentTarget.value;
-              renderSite();
+              render();
             },
           },
           scopes.map((item) => h('option', { value: item }, item)),
         )
       : h('span', { class: 'scope' }, scope);
 
-  const waiting = !inAuto && chosen !== null;
+  // Outside Auto mode a rule changes nothing yet: say so before and after the click.
+  let note = '';
+  let after = '';
+  if (!inAuto && chosen === null) {
+    note = `A rule takes effect in Auto mode. Now ${inForce(mode)}.`;
+  } else if (!inAuto) {
+    const to = findProfile(config, chosen ?? '') ?? DIRECT_PROFILE;
+    const rest = findProfile(config, config.defaultTarget) ?? DIRECT_PROFILE;
+    /** @param {Profile} profile */
+    const goes = (profile) =>
+      profile.type === 'direct' ? 'goes Direct' : `goes through ${profile.name}`;
+    note = `Saved, but not in force: ${inForce(mode)}.`;
+    after = `Then ${scope} ${goes(to)} and every other site ${goes(rest)}.`;
+  }
+
   const foot = flatten([
-    waiting && h('p', { class: 'hint' }, 'The choice above takes effect in Auto mode.'),
-    waiting &&
+    after &&
       h(
         'button',
         { type: 'button', id: 'use-auto', onclick: () => void choose(AUTO_PROFILE.id) },
@@ -289,6 +375,7 @@ function renderSite() {
             window.close();
           },
         },
+        icon('reload'),
         'Reload this tab',
       ),
     config.rules.length > 0 &&
@@ -296,11 +383,11 @@ function renderSite() {
         'button',
         {
           type: 'button',
-          class: 'quiet',
+          class: 'quiet small',
           id: 'edit-rules',
           onclick: () => void openOptions('rules'),
         },
-        'All rules',
+        'Auto rules',
       ),
   ]);
 
@@ -308,28 +395,32 @@ function renderSite() {
     h(
       'div',
       { class: 'site-head' },
-      h('span', { class: 'label' }, 'This site'),
+      h('h2', { class: 'label' }, 'This site'),
       h('span', { class: 'host' }, url.hostname),
     ),
     h(
       'div',
       { class: 'route', id: 'route' },
-      now.to.type === 'direct'
-        ? h('span', { class: 'dot hollow' })
-        : h('span', { class: 'dot', style: { background: now.to.color } }),
+      dotFor(now.to),
       h('span', { class: 'to' }, now.to.name),
       h('span', { class: 'why' }, now.why),
+      shown &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            id: 'show-rule',
+            onclick: () => void openOptions(`rule:${shown.id}`),
+          },
+          'Show rule',
+        ),
     ),
     config.profiles.length > 0 && [
-      h('div', { class: 'chooser' }, h('span', null, 'In Auto mode, send'), where, 'through'),
-      h(
-        'div',
-        { class: 'chips', id: 'choices' },
-        chip('No rule', null, chosen),
-        ruleTargets(config).map((item) =>
-          chip(item.name, item.id, chosen, item.type === 'direct' ? undefined : item.color),
-        ),
-      ),
+      h('div', { class: 'chooser' }, h('h2', { class: 'label' }, 'Rule for'), where),
+      choices(chosen),
+      note && h('p', { class: 'hint', id: 'rule-note' }, note),
+      after && h('p', { class: 'hint', id: 'rule-after' }, after),
     ],
     foot.length > 0 && h('div', { class: 'site-foot' }, foot),
   ];
@@ -337,6 +428,32 @@ function renderSite() {
 }
 
 // ------------------------------------------------------------------- warnings
+
+/**
+ * A proxy error in words, with the browser's own code after it.
+ *
+ * @param {string} error  Such as "net::ERR_PROXY_CONNECTION_FAILED".
+ * @param {string} details
+ * @returns {string}
+ */
+function proxyErrorText(error, details) {
+  const code = error.replace(/^net::/, '');
+  const extra = details ? `${code}: ${details}` : code;
+  if (/PROXY_CONNECTION_FAILED|SOCKS_CONNECTION/.test(code)) {
+    const what = 'The browser could not connect to the proxy.';
+    return `${what} Sites sent through it will not load. (${extra})`;
+  }
+  if (/TUNNEL_CONNECTION_FAILED/.test(code)) {
+    return `The proxy refused to open a connection to a site. (${extra})`;
+  }
+  if (/PROXY_AUTH|PROXY_CERTIFICATE/.test(code)) {
+    return `The proxy did not accept the browser. (${extra})`;
+  }
+  if (/PAC_|MANDATORY_PROXY/.test(code)) {
+    return `The PAC script could not be used. (${extra})`;
+  }
+  return `The proxy reported a problem. (${extra})`;
+}
 
 async function renderWarnings() {
   const messages = [];
@@ -362,28 +479,52 @@ async function renderWarnings() {
   if (typeof proxyError === 'object' && proxyError !== null) {
     const { at, error, details } = /** @type {Record<string, unknown>} */ (proxyError);
     if (typeof at === 'number' && Date.now() - at < 60_000) {
-      const extra = typeof details === 'string' && details ? ` (${details})` : '';
-      messages.push(`Proxy error: ${String(error)}${extra}`);
+      messages.push(proxyErrorText(String(error), typeof details === 'string' ? details : ''));
     }
   }
 
   const box = $('#warning');
-  box.replaceChildren(...messages.map((message) => h('p', null, message)));
+  /** @param {string} message */
+  const line = (message) => h('div', { class: 'line' }, icon('warning'), h('p', null, message));
+  box.replaceChildren(...messages.map(line));
   box.hidden = messages.length === 0;
 }
 
 // --------------------------------------------------------------------- wiring
 
+/**
+ * How to find again the control that has the keyboard focus, after the
+ * popup has been drawn anew.
+ *
+ * @returns {string}  A selector, or '' when nothing worth keeping has focus.
+ */
+function focusPath() {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return '';
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const { id, target } = el.dataset;
+  if (id) return `.mode[data-id="${CSS.escape(id)}"]`;
+  if (target !== undefined) return `.chip[data-target="${CSS.escape(target)}"]`;
+  return '';
+}
+
 function render() {
+  // Drawing replaces the buttons, and the focus would be lost with them.
+  const path = focusPath();
   renderModes();
   renderSite();
+  if (path) /** @type {HTMLElement | null} */ (document.querySelector(path))?.focus();
 }
 
 async function main() {
   const all = await loadAll();
   config = all.config;
   activeId = all.activeId;
+  $('#open-options').append(icon('settings'));
   $('#open-options').addEventListener('click', () => void openOptions(''));
+  const about = $('#open-about');
+  about.textContent = `LibreProxy ${chrome.runtime.getManifest().version} · Free software`;
+  about.addEventListener('click', () => void openOptions('about'));
 
   const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
   try {

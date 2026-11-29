@@ -28,9 +28,10 @@ content security policy, every browser API call, and the fact that no file may u
 | `extension/background.js`      | The only code that changes the proxy. No request listener. See the next section.            |
 | `extension/lib/pac.js`         | How user input reaches the generated PAC script (only through `JSON.stringify()`).          |
 | `extension/lib/proxy.js`       | From the mode in force to a proxy configuration. Short.                                     |
-| `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection.                   |
+| `extension/lib/dom.js`         | `h()` and its property allow-list: the reason there is no HTML injection. `link()`.         |
+| `extension/lib/links.js`       | Every address outside the extension that a page links to. Ten lines.                        |
 | `extension/lib/store.js`       | Storage reads; nothing is used before it is normalised.                                     |
-| `extension/options/options.js` | `readBackup()` and `importBackup()`: what an imported file can and cannot do.               |
+| `extension/options/options.js` | `readBackup()` and `restoreBackup()`: what a restored file can and cannot do.               |
 | `extension/popup/popup.js`     | The only use of `tabs.query`: the current tab's address, after a click on the toolbar.      |
 
 ## 3. Where the sensitive operations are
@@ -41,12 +42,16 @@ content security policy in the manifest has no `connect-src`, so the browser ref
 connection the extension's own code might attempt, and a proxy server is stored as a protocol, a
 host and a port, with no username or password.
 
+That policy stops requests, not navigation: a link in a page can still open another site in a
+new tab when someone clicks it. That is the one way out, and it is why links are in the table.
+
 | Operation                 | Location                               | What to confirm                                                                                                      |
 | ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Changing the proxy        | `applyProxy()` in `background.js`      | The only call to `proxy.settings.set` and `clear`                                                                    |
 | Generating code           | `buildAutoPac()` in `lib/pac.js`       | User strings pass through `JSON.stringify()`; only pasted PAC scripts are embedded as code                           |
 | Handing over a PAC script | `buildProxyConfig()` in `lib/proxy.js` | Always the text (`data`), never an address for the browser to download                                               |
-| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never changes the mode in force                                       |
+| Reading a file from disk  | `readBackup()` in `options/options.js` | Size limit, then normalisation and validation; never puts a mode of its choosing in use                              |
+| Linking out               | `link()` in `lib/dom.js`               | Only `https://`, a new tab, `noopener noreferrer`; every call names an entry of `lib/links.js`, which the audit pins |
 | Reading a tab's address   | `main()` in `popup/popup.js`           | Only the current tab, only after a click on the toolbar button; only the site's name is stored, in a rule you choose |
 
 Useful searches:
@@ -66,6 +71,8 @@ grep -rnE "username|password" extension/ --include="*.js" --include="*.html"   #
 - `chrome.webRequest` or `chrome.declarativeNetRequest`; a host permission in the manifest
 - `username`, `password`, `authCredentials` or `onAuthRequired` anywhere but in a comment
 - a PAC script given to the browser as an address instead of as text
+- a link to an address that is not in the policy's `links` list; a link, a new window or a
+  change of location made anywhere but in `link()`
 - `chrome.storage.sync`, `localStorage`, `document.cookie`
 - dynamic `import()`, or an import from anywhere but this folder
 - inline scripts, inline styles or event-handler attributes in the HTML files

@@ -5,6 +5,8 @@
 // the extension) parses HTML from a string: text goes in as text nodes, and
 // h() refuses any property that is not on a short allow-list.
 
+import { ICONS } from './icons.js';
+
 /**
  * The element properties h() may assign. None of them can carry markup or
  * script, so a value that came from storage, a file or a web page can never
@@ -94,6 +96,50 @@ export function h(tag, props, ...children) {
     }
   }
   return el;
+}
+
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
+/**
+ * One of the drawings in icons.js as an inline picture, in the colour of the
+ * text around it. It is decoration and hidden from screen readers, so the
+ * control it sits in needs words of its own or an aria-label.
+ *
+ * @param {string} name One of the names in icons.js.
+ * @returns {SVGSVGElement}
+ */
+export function icon(name) {
+  const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NAMESPACE, 'path');
+  const strokes = ICONS[name];
+  if (!strokes) throw new Error(`icon(): there is no drawing called "${name}"`);
+  path.setAttribute('d', strokes.join(''));
+  svg.append(path);
+  return svg;
+}
+
+/**
+ * A link that leaves the extension. It opens in a new tab, and the page it
+ * opens is told nothing about where the click came from. Only https
+ * addresses are accepted, and the audit holds the list of every address the
+ * extension contains.
+ *
+ * @param {string} address
+ * @param {...Children} children
+ * @returns {HTMLAnchorElement}
+ */
+export function link(address, ...children) {
+  if (!address.startsWith('https://')) {
+    throw new Error(`link(): "${address}" is not an https address`);
+  }
+  const anchor = h('a', null, ...children);
+  anchor.href = address;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  return anchor;
 }
 
 /**

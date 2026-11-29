@@ -93,14 +93,47 @@ Hostile data could arrive in a backup file someone sent you, or in storage.
 - **Checked by:** the linter and the audit (no `fetch`, `XMLHttpRequest`, `WebSocket`,
   `sendBeacon`, `storage.sync`, and so on; the policy text is pinned); tests "the extension's
   pages cannot make network requests" and "the service worker cannot make network requests".
+- **Limit:** a content security policy stops requests, not navigation. A page of the extension
+  can still take someone to another site through a link, and an address can carry data. So
+  links are kept to one function and one list: `link()` in
+  [`lib/dom.js`](../extension/lib/dom.js) accepts only `https://` addresses and opens them in a
+  new tab that is told nothing about where the click came from, and every address it is given
+  is a constant in [`lib/links.js`](../extension/lib/links.js), a page of this project. The
+  audit fails if that list differs from the policy's, if a link is made with anything but one
+  of those constants, or if any other code makes a link, opens a window or changes a page's
+  location ("the pages link only to the addresses in the policy", "every link out of the
+  extension is one of those", "only the DOM builder can make a link or open a window"); the
+  tests check the links that "About" really shows.
 
-### Importing a file changes where traffic goes
+### Restoring a backup changes where traffic goes
 
-- **Defence:** an import keeps the mode that is in force if the file still has it, and otherwise
-  falls back to "System". A file can never put a mode of its choosing in force. Importing also
-  asks for confirmation and says how much will be replaced.
-- **Checked by:** tests "importing keeps the mode that is in force" and "a rejected import
-  changes nothing".
+- **Defence:** restoring keeps the mode that is in force if the file still has it, and
+  otherwise falls back to "System". A file can never put a mode of its choosing in force.
+  Restoring asks for confirmation and says how much will be replaced, and a file must be named
+  `.json`, be under the size limit and pass the same checks as anything typed.
+- **What it does change:** the mode stays, but what the mode means is replaced with everything
+  else. While Auto is in force the rules in the file decide where sites go as soon as the
+  restore is confirmed, and when a proxy or script is in force the file's version of it takes
+  over. The confirmation says which of these applies before anything is replaced.
+- **Checked by:** tests "importing keeps the mode that is in force", "with Auto in use,
+  restoring says that the file's rules will decide at once", "a file whose name does not end
+  in .json is refused, whatever it holds" and "a rejected import changes nothing".
+
+### The interface says one thing and the browser does another
+
+- **Defence:** where a site goes is worked out in one place, `routeOf()` in
+  [`lib/pac.js`](../extension/lib/pac.js), from the same compiled rules and the same skip-list
+  function as the generated script. When a mode cannot be applied, the toolbar icon and its
+  title show the failure, not the mode that was asked for.
+- **Checked by:** tests "Auto: the answer for a site follows the rules and the chosen proxy's
+  skip list", "one proxy for every site: the answer follows that proxy's skip list", "...but
+  the browser reaches this device's own addresses directly", "the popup knows the skip list of
+  the proxy in use" and "a mode that could not be applied is shown as failed in the toolbar,
+  not as in use".
+- **Limit:** a skip list is given to the browser as it is when one proxy is used for every
+  site, and the browser's reading of it has entries the checker cannot follow (IPv6 blocks).
+  What a pasted PAC script or the system settings decide is not predicted at all: the
+  interface says that the script, or the browser, decides.
 
 ### A PAC script changes without your knowledge
 

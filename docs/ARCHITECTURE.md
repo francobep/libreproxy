@@ -14,10 +14,12 @@ extension/
     pac.js             compiles rules and generates the PAC script of Auto mode
     proxy.js           turns the mode in force into the value chrome.proxy.settings expects
     store.js           reads storage (always through the normalisers)
-    dom.js             the only code that creates DOM nodes
+    dom.js             the only code that creates DOM nodes, icons and links included
+    icons.js           the drawings behind the icons: path data, nothing else
+    links.js           every address outside the extension that a page links to
     base.css           shared styles
   popup/               toolbar popup: choose the mode, choose where the current site goes
-  options/             options page: proxies, rules by site, PAC scripts, import and export
+  options/             options page: proxies, Auto rules, PAC scripts, backup, About
   icons/
 ```
 
@@ -67,7 +69,7 @@ All of it is `chrome.storage.local` (this device only) except the last line.
 | `config`                                       | options page, popup | `{ version, profiles, rules, defaultTarget }`. Shapes are documented in `lib/model.js` |
 | `activeId`                                     | popup, options page | The mode in force. Missing means "System"                                              |
 | `applyError`, `proxyError` (`storage.session`) | service worker      | Last error, for the popup. Gone when the browser closes                                |
-| `intent` (`storage.session`)                   | popup               | What the options page should open: a new proxy, or the rules                           |
+| `intent` (`storage.session`)                   | popup               | What the options page should open: a new proxy, the rules, one rule, or "About"        |
 
 Nothing read from storage is used as it is. `loadAll()` passes it through `normalizeConfig()`,
 which drops unknown types, replaces malformed ids, bounds every string and list, restricts hosts
@@ -96,6 +98,16 @@ to host-name characters, and points dangling rule targets at "Direct".
 The first rule that matches decides. When the popup adds or changes a rule for the site in the
 tab (`setRoute()`), it places it so that the choice takes effect: a new rule goes to the top,
 but below rules for more specific hosts of the same site, which keep winning.
+
+## Saying where a site goes
+
+The popup ("This site") and the checker in the options page answer the same question: where
+does this address go? Both ask `routeOf()` in `lib/pac.js`, which follows what the browser does
+step by step: the rule that matches (`resolveAuto()`), then the skip list of the proxy that the
+rule or the mode points at, checked with the very `pacBypass()` that the generated script runs.
+It also knows what the browser does by itself: this device's own addresses (`localhost`,
+`127.0.0.1` and the like) never go to a proxy, whatever the settings say. The tests compare
+its answers with real requests, in Auto mode and with one proxy for every site.
 
 ## The generated PAC script
 
@@ -141,6 +153,10 @@ function FindProxyForURL(url, host) {
 | `storage.onChanged`                | Apply again                    |
 | `proxy.onProxyError`               | Record the error for the popup |
 
+When applying a mode fails, the worker records why for the popup and paints the toolbar icon
+red and crossed out, with a title that says the mode could not be applied: the icon never shows
+as in use something that is not.
+
 There is no request listener. The worker never sees a request, and a proxy that asks for a login
 is answered by the browser's own prompt, not by LibreProxy.
 
@@ -149,15 +165,22 @@ is answered by the browser's own prompt, not by LibreProxy.
 Both pages build their interface with `h()` from `lib/dom.js`; the HTML files contain only static
 structure and a module script tag.
 
-- **Options page.** A list on the left (rules by site, proxies, scripts) and one editor on the
-  right. Edits go into a draft. Nothing reaches storage, and so the browser's proxy settings,
-  until "Save changes" passes `validateConfig()`. While there is no proxy it opens on three
-  first steps.
+- **Options page.** A list on the left (the mode in use, Auto rules, proxies, scripts, backup,
+  About) and one page on the right. Edits go into a draft. Nothing reaches storage, and so the
+  browser's proxy settings, until "Save changes" passes `validateConfig()`, whose problems are
+  shown at the box they are about. While there is no proxy it opens on the first steps. One
+  line (`say()`) tells what just happened after every change of state.
 - **Popup.** The list of modes; choosing one writes `activeId`. Below it, the site in the
-  current tab: where it goes now and why, and one button per proxy to send it there in Auto
-  mode, which writes a rule straight to storage. The tab's address comes through the `activeTab`
-  permission, so it is there only when the popup was opened by a click on the toolbar button;
-  without it that part of the popup stays hidden.
+  current tab: where it goes now and why, and the rule for it in Auto mode, as one button per
+  proxy or as a list when there are many, which writes a rule straight to storage. The tab's
+  address comes through the `activeTab` permission, so it is there only when the popup was
+  opened by a click on the toolbar button; without it that part of the popup stays hidden.
+- **About.** The version (from the manifest), what the extension can and cannot do, what it
+  stores, and links to the project's pages. A link is made by `link()` in `lib/dom.js` from an
+  address in `lib/links.js`; see [PERMISSIONS.md](PERMISSIONS.md).
+
+Drawing a page anew replaces its controls, so both pages remember which control had the
+keyboard focus (`focusPath()`) and give it back afterwards.
 
 ## Types
 
