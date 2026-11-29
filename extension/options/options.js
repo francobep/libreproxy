@@ -401,8 +401,7 @@ function renderNav() {
   const proxies = draft.profiles.filter((profile) => profile.type === 'fixed');
   const scripts = draft.profiles.filter((profile) => profile.type === 'pac');
   const parts = [
-    !draft.profiles.length &&
-      navItem(START, icon('arrowRight'), 'First steps', 'Two things to do'),
+    !draft.profiles.length && navItem(START, icon('arrowRight'), 'First steps', 'Two things to do'),
     navHead('Auto mode'),
     navItem(
       AUTO_PROFILE.id,
