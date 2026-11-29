@@ -39,11 +39,21 @@ content security policy, every browser API call, and the fact that no file may u
 Each of these exists in exactly one place. A network request, a message listener, a request
 listener and a stored login are not in the table because the extension has none of them: the
 content security policy in the manifest has no `connect-src`, so the browser refuses any
-connection the extension's own code might attempt, and a proxy server is stored as a protocol, a
+request the extension's own code might attempt, and a proxy server is stored as a protocol, a
 host and a port, with no username or password.
 
-That policy stops requests, not navigation: a link in a page can still open another site in a
-new tab when someone clicks it. That is the one way out, and it is why links are in the table.
+That policy stops requests. It does not stop navigation (a link in a page can still open another
+site in a new tab when someone clicks it) and it does not stop WebRTC. Links are the one way
+out that is used, which is why they are in the table; WebRTC, windows opened by code and changes
+of a page's location are not used at all, and the audit fails on any of them.
+
+### Does the audit catch what it says?
+
+[`tests/audit_catches.py`](../tests/audit_catches.py) answers that. It copies the project, makes
+one forbidden change at a time (a WebRTC connection, a link under another name, the extension
+API reached through an alias, one more permission, and some thirty others), and expects the
+audit to fail every time. CI runs it on every change, so a hole in the audit is itself a
+failure.
 
 | Operation                 | Location                               | What to confirm                                                                                                      |
 | ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -67,12 +77,16 @@ grep -rnE "username|password" extension/ --include="*.js" --include="*.html"   #
 `tools/audit.py` fails on any of these, and the linter (`eslint.config.js`) has matching rules:
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`
-- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`
+- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `RTCPeerConnection`
 - `chrome.webRequest` or `chrome.declarativeNetRequest`; a host permission in the manifest
 - `username`, `password`, `authCredentials` or `onAuthRequired` anywhere but in a comment
 - a PAC script given to the browser as an address instead of as text
 - a link to an address that is not in the policy's `links` list; a link, a new window or a
-  change of location made anywhere but in `link()`
+  change of location made anywhere but in `link()`; `link()` or the list of addresses under
+  another name
+- the extension API written any other way than `chrome.name` (an alias, a computed name), which
+  would hide a call from the list of APIs
+- a browser API in the policy that [PERMISSIONS.md](PERMISSIONS.md) does not list, or the reverse
 - `chrome.storage.sync`, `localStorage`, `document.cookie`
 - dynamic `import()`, or an import from anywhere but this folder
 - inline scripts, inline styles or event-handler attributes in the HTML files

@@ -164,6 +164,9 @@ export const BUILTIN_PROFILES = Object.freeze([DIRECT_PROFILE, AUTO_PROFILE, SYS
 // Ids become object keys, so they start with a letter or digit: "__proto__"
 // can never be one.
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+// Names the options page gives to its own pages. A proxy with one of these
+// as its id (from a hand-made backup file) would be opened in their place.
+const RESERVED_IDS = ['start', 'about'];
 // A host ends up inside a PAC result string ("PROXY host:port"), so it must
 // not be able to hold a space or a semicolon.
 const HOST_PATTERN = /^[a-z0-9._:-]+$/;
@@ -409,7 +412,7 @@ export function normalizeConfig(raw) {
   /** @type {unknown[]} */
   const input = isObject(raw) && Array.isArray(raw.profiles) ? raw.profiles : [];
   /** @type {Set<string>} */
-  const seen = new Set(BUILTIN_PROFILES.map((profile) => profile.id));
+  const seen = new Set([...BUILTIN_PROFILES.map((profile) => profile.id), ...RESERVED_IDS]);
   /** @type {UserProfile[]} */
   const profiles = [];
 
@@ -535,7 +538,10 @@ function lowerFirst(sentence) {
  */
 export function ruleProblem(rule, targets) {
   const pattern = rule.pattern.trim();
-  if (!pattern) return 'Write a site, or remove the rule.';
+  if (!pattern) {
+    const what = { host: 'a site', url: 'an address', regex: 'a regular expression' };
+    return `Write ${what[rule.kind]}, or remove the rule.`;
+  }
   if (rule.kind === 'regex') {
     const reason = regExpError(pattern);
     if (reason) return `Not a valid regular expression: ${reason}.`;
@@ -569,8 +575,10 @@ export function cleanSite(value) {
   let site = value.trim().toLowerCase();
   site = site.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0];
   site = site.slice(site.lastIndexOf('@') + 1);
+  // A port comes after the one colon of "host:port". An IPv6 address written
+  // without brackets has several colons, and none of them starts a port.
   if (site.startsWith('[')) site = site.slice(1).split(']')[0];
-  else site = site.replace(/:\d*$/, '');
+  else if (site.indexOf(':') === site.lastIndexOf(':')) site = site.replace(/:\d*$/, '');
   site = site.replace(/^\.+|\.+$/g, '');
   if (!site || /\s/.test(site)) return '';
   if (/[*?]/.test(site) || site.includes(':')) return /^[a-z0-9.:*?_-]+$/.test(site) ? site : '';

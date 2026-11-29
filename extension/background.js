@@ -50,8 +50,16 @@ async function applyProxy() {
   let applyError = null;
   try {
     const value = buildProxyConfig(active, config);
-    if (value) await chrome.proxy.settings.set({ value, scope: 'regular' });
-    else await chrome.proxy.settings.clear({ scope: 'regular' });
+    if (value) {
+      await chrome.proxy.settings.set({ value, scope: 'regular' });
+      // The browser takes the value even when it will not use it.
+      const { levelOfControl } = await chrome.proxy.settings.get({ incognito: false });
+      if (levelOfControl !== 'controlled_by_this_extension') {
+        applyError = 'another extension or a policy controls the proxy settings';
+      }
+    } else {
+      await chrome.proxy.settings.clear({ scope: 'regular' });
+    }
   } catch (error) {
     applyError = errorText(error);
     console.error('[libreproxy] could not apply mode', active.name, error);
@@ -61,15 +69,15 @@ async function applyProxy() {
   await paintAction(active, config, applyError);
 }
 
-/** The colour of the toolbar icon when the mode that was chosen is not in force. */
+/** The colour of the toolbar icon when the mode that was chosen is not in use. */
 const FAILED = '#d93025';
 
 /**
  * The toolbar icon: a ring in the colour of the mode. Empty for Direct, half
  * filled for Auto (some sites go through a proxy, some do not), with a dot
- * for everything else. When the mode could not be applied the ring is red
- * and crossed out, whatever the mode: the icon must not show as in force
- * something that is not.
+ * for everything else. When the mode could not be applied, or something else
+ * controls the proxy settings, the ring is red and crossed out, whatever the
+ * mode: the icon must not show as in use something that is not.
  *
  * @param {number} size
  * @param {Profile} profile
@@ -107,7 +115,7 @@ function drawIcon(size, profile, failed) {
 /**
  * @param {Profile} profile  The mode that was chosen.
  * @param {Config} config
- * @param {string | null} applyError  Why it is not in force, when it is not.
+ * @param {string | null} applyError  Why it is not in use, when it is not.
  */
 async function paintAction(profile, config, applyError) {
   /** @type {Record<number, ImageData>} */
@@ -117,7 +125,7 @@ async function paintAction(profile, config, applyError) {
   const title =
     applyError === null
       ? `LibreProxy: ${profile.name} (${describeProfile(profile, config)})`
-      : `LibreProxy: ${profile.name} could not be applied (${applyError})`;
+      : `LibreProxy: ${profile.name} is not in use (${applyError})`;
   await chrome.action.setTitle({ title });
 }
 
@@ -138,12 +146,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.proxy.onProxyError.addListener((details) => {
+  // The code only. The browser's longer description of an error can quote the
+  // address a script failed on, and this extension keeps no address it was
+  // not given by its user.
   void chrome.storage.session.set({
-    proxyError: {
-      error: details.error,
-      details: details.details,
-      fatal: details.fatal,
-      at: Date.now(),
-    },
+    proxyError: { error: details.error, fatal: details.fatal, at: Date.now() },
   });
 });

@@ -24,10 +24,12 @@ First public version.
   proxy that nothing uses yet, the two ways to use it.
 - A keyboard shortcut that opens the popup.
 - Saving and restoring everything as one JSON backup file.
-- "About" in the options page: the version, what the extension can and cannot do, what it
-  stores, and links to the source, the documents and the list of issues. The popup and the
+- "About" in the options page: the version, what the extension does, what the browser keeps it
+  from doing, what only its code keeps it from doing, what it stores, and links to the source,
+  the documents and the list of issues. The popup and the
   options page show the version.
-- The mode in use can be changed, and stopped, from the options page.
+- The options page names the mode in use, from what is saved and never from unsaved edits, and
+  can stop it (Direct, System) or put the open proxy, script or the Auto rules in use.
 - A line that says what just happened after every change: saved, in use, restored.
 - Answers that match what the browser does: the popup and the checker apply the skip list of
   the proxy a rule or the mode points at, and know that the browser never sends this device's
@@ -47,8 +49,12 @@ First public version.
   browser's own prompt handles it.
 - No access to sites and no request listener. The popup reads the address of the current tab
   through `activeTab`, only after a click on the toolbar button.
-- The extension makes no network request: the content security policy allows no connection, and
-  PAC scripts are only ever pasted, never downloaded.
+- The extension makes no network request: the content security policy allows none, the audit
+  forbids what that policy does not cover (WebRTC, windows opened by code), and PAC scripts are
+  only ever pasted, never downloaded.
+- The audit is tested: `tests/audit_catches.py` makes some thirty forbidden changes to a copy
+  of the project and expects the audit to fail on each.
+- A release tag whose signature cannot be verified publishes nothing.
 - Restored files are size-limited, must be named `.json`, and can never put a mode of their
   choosing in use. When restoring changes what the mode in use does (the rules of Auto, or the
   proxy in use itself), the confirmation says so.

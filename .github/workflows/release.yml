@@ -39,6 +39,26 @@ jobs:
         with:
           python-version: '3.12'
 
+      # A release is a signed tag (docs/RELEASING.md). GitHub checks the
+      # signature against the keys of the account that made it; an unsigned
+      # tag, or one signed with a key it does not know, publishes nothing.
+      - name: The tag carries a signature that GitHub can verify
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "${object%% *}" != tag ]; then
+            echo "::error::$TAG is not an annotated tag, so it cannot be signed"
+            exit 1
+          fi
+          verified=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${object#tag }" --jq '.verification.verified')
+          if [ "$verified" != true ]; then
+            echo "::error::the signature on $TAG could not be verified"
+            exit 1
+          fi
+
       - name: Audit (a tag must match the manifest and the changelog)
         env:
           REF_TYPE: ${{ github.ref_type }}

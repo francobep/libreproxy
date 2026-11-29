@@ -153,9 +153,14 @@ function FindProxyForURL(url, host) {
 | `storage.onChanged`                | Apply again                    |
 | `proxy.onProxyError`               | Record the error for the popup |
 
-When applying a mode fails, the worker records why for the popup and paints the toolbar icon
-red and crossed out, with a title that says the mode could not be applied: the icon never shows
-as in use something that is not.
+When applying a mode fails, or when the browser takes the setting but something else (another
+extension, a policy) is in control of the proxy at that moment, the worker records why for the
+popup and paints the toolbar icon red and crossed out, with a title that says the mode is not in
+use. Control taken by something else later is seen the next time a mode is applied; the popup
+checks it each time it opens.
+
+Of a proxy error the worker keeps the browser's error code and nothing else: the longer
+description can quote the address a PAC script failed on.
 
 There is no request listener. The worker never sees a request, and a proxy that asks for a login
 is answered by the browser's own prompt, not by LibreProxy.
@@ -168,14 +173,18 @@ structure and a module script tag.
 - **Options page.** A list on the left (the mode in use, Auto rules, proxies, scripts, backup,
   About) and one page on the right. Edits go into a draft. Nothing reaches storage, and so the
   browser's proxy settings, until "Save changes" passes `validateConfig()`, whose problems are
-  shown at the box they are about. While there is no proxy it opens on the first steps. One
+  shown at the box they are about. The mode in use is always read from what is saved, never
+  from the draft, and putting a mode in use writes the mode and nothing else: while there are
+  unsaved edits only Direct and System can be chosen. A write the browser refuses changes
+  nothing on the page and is reported (`store()`). While there is no proxy it opens on the first steps. One
   line (`say()`) tells what just happened after every change of state.
 - **Popup.** The list of modes; choosing one writes `activeId`. Below it, the site in the
   current tab: where it goes now and why, and the rule for it in Auto mode, as one button per
   proxy or as a list when there are many, which writes a rule straight to storage. The tab's
   address comes through the `activeTab` permission, so it is there only when the popup was
   opened by a click on the toolbar button; without it that part of the popup stays hidden.
-- **About.** The version (from the manifest), what the extension can and cannot do, what it
+- **About** (`options/about.js`). The version (from the manifest), what the extension does,
+  what the browser keeps it from doing, what only its code keeps it from doing, what it
   stores, and links to the project's pages. A link is made by `link()` in `lib/dom.js` from an
   address in `lib/links.js`; see [PERMISSIONS.md](PERMISSIONS.md).
 

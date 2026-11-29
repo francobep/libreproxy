@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 The LibreProxy authors */
 
+/* What the keyboard reaches is never left under the bar that saves. */
+html {
+  scroll-padding-bottom: 96px;
+}
+
 .layout {
   display: grid;
   grid-template-columns: 284px minmax(0, 1fr);
@@ -38,15 +43,33 @@
   gap: 6px;
 }
 
-.mode-pick {
+.mode-name {
   display: flex;
   gap: 8px;
   align-items: center;
+  overflow-wrap: anywhere;
+  font-weight: 650;
 }
 
-.mode-pick select {
+.mode-now .hint {
+  margin: 0;
+}
+
+/* The two ways to use no proxy, always one click away. */
+.mode-stop {
+  display: flex;
+  gap: 6px;
+}
+
+.mode-stop button {
   flex: 1;
-  font-weight: 600;
+}
+
+.mode-stop button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 650;
 }
 
 #nav {
@@ -570,6 +593,27 @@ details[open] > summary {
   margin: 0;
 }
 
+/* The line under a list that says what the list rests on. */
+.about .card .hint {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* The two lists side by side end on the same line. */
+.about .pair .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.about .pair .card .hint {
+  margin-top: auto;
+}
+
+.about .pair .card ul {
+  margin-bottom: 12px;
+}
+
 .about .facts .icon {
   color: var(--accent);
 }
@@ -614,9 +658,18 @@ details[open] > summary {
   display: none;
 }
 
-/* Above the save bar, which may be there or not. */
+/* Above the bar that saves when it is there, list of problems included. */
 #status .toast {
+  bottom: 20px;
+}
+
+body:has(#save-bar:not([hidden])) #status .toast {
   bottom: 72px;
+}
+
+body:has(#problems:not(:empty)) #status .toast {
+  top: 16px;
+  bottom: auto;
 }
 
 #confirm-message {
@@ -641,7 +694,8 @@ details[open] > summary {
 
 /* ---- Narrow windows and large text -------------------------------------- */
 
-@media (max-width: 900px) {
+/* The list goes above the page only when there is no room for both. */
+@media (max-width: 640px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -659,24 +713,21 @@ details[open] > summary {
     min-height: 0;
   }
 
+  .servers {
+    grid-template-columns: 84px 92px minmax(0, 1fr) 68px;
+  }
+
+  .servers.main {
+    grid-template-columns: 92px minmax(0, 1fr) 68px;
+  }
+}
+
+/* Before that, what stands side by side in the page folds. */
+@media (max-width: 1100px) {
   .ways,
   .pair,
   #bulk {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .servers,
-  .servers.main {
-    grid-template-columns: minmax(0, 1fr) 96px;
-  }
-
-  .servers > div:not(.notes, .same),
-  .servers select {
-    grid-column: 1 / -1;
-  }
-
-  .servers .head {
-    display: none;
   }
 
   /* A rule takes three lines: what it is, its pattern, where it goes. */

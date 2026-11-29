@@ -9,6 +9,7 @@
 
 export const LINKS = Object.freeze({
   source: 'https://github.com/francobep/libreproxy',
+  authors: 'https://github.com/francobep/libreproxy/graphs/contributors',
   problems: 'https://github.com/francobep/libreproxy/issues',
   changes: 'https://github.com/francobep/libreproxy/blob/main/CHANGELOG.md',
   contributing: 'https://github.com/francobep/libreproxy/blob/main/CONTRIBUTING.md',

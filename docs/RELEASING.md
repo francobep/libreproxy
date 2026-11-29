@@ -1,8 +1,10 @@
 # Releasing
 
 A release is a signed tag. Pushing it makes the [release workflow](../.github/workflows/release.yml)
-audit and test the tagged commit, build the archive, sign its build provenance and publish it. The
-archive is never built on someone's computer.
+check the tag's signature, audit and test the tagged commit, build the archive, sign its build
+provenance and publish it. A tag that is not annotated, or whose signature GitHub cannot verify
+against the keys of the account that made it, publishes nothing. The archive is never built on
+someone's computer.
 
 ## Steps
 

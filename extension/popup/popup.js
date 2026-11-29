@@ -10,7 +10,7 @@
 // the current tab for as long as that tab stays on the same site. Without
 // the address the part about the site simply stays hidden.
 
-import { $, flatten, h, icon } from '../lib/dom.js';
+import { $, errorText, flatten, h, icon } from '../lib/dom.js';
 import {
   AUTO_PROFILE,
   DIRECT_PROFILE,
@@ -33,7 +33,7 @@ import { loadAll } from '../lib/store.js';
 
 let config = normalizeConfig(null); // replaced by main() before anything is drawn
 /** @type {string} */
-let activeId = SYSTEM_PROFILE.id; // the mode in force
+let activeId = SYSTEM_PROFILE.id; // the mode in use
 /**
  * The current tab, when it shows a web page whose address we may read.
  *
@@ -42,6 +42,7 @@ let activeId = SYSTEM_PROFILE.id; // the mode in force
 let tab = null;
 let scope = ''; // the site the chooser is about: one of siteScopes()
 let rerouted = false; // something changed that the page in the tab was loaded without
+let unsaved = ''; // why the last choice was not stored, when it was not
 
 /**
  * The sites a rule for this host could be about, most specific first:
@@ -99,17 +100,38 @@ function dotFor(profile) {
   return h('span', { class: 'dot', style: { background: profile.color } });
 }
 
+/**
+ * Writes a choice to storage; the service worker reacts to the change and
+ * applies it. The popup has already drawn the choice, so when the browser
+ * refuses the write it goes back to what is stored and says so.
+ *
+ * @param {{ config?: Config, activeId?: string }} update
+ */
+async function write(update) {
+  try {
+    await chrome.storage.local.set(update);
+    unsaved = '';
+  } catch (error) {
+    const all = await loadAll();
+    config = all.config;
+    activeId = all.activeId;
+    rerouted = false;
+    unsaved = `That was not saved. The browser refused to store it: ${errorText(error)}`;
+    render();
+  }
+  await renderWarnings();
+}
+
 /** @param {string} id */
 async function choose(id) {
+  if (id !== activeId) rerouted = true;
   activeId = id;
-  rerouted = true;
   render();
-  // The service worker reacts to the storage change and applies it.
-  await chrome.storage.local.set({ activeId: id });
+  await write({ activeId: id });
 }
 
 /**
- * One mode. A click puts it in force at once, so these are plain buttons
+ * One mode. A click puts it in use at once, so these are plain buttons
  * that say whether they are pressed, not a list to move through with the
  * arrow keys.
  *
@@ -172,12 +194,12 @@ function renderModes() {
 // ------------------------------------------------------------------ this site
 
 /**
- * What the mode in force does, as the end of a sentence.
+ * What the mode in use does, as the end of a sentence.
  *
  * @param {Profile} mode
  * @returns {string}
  */
-function inForce(mode) {
+function inUse(mode) {
   if (mode.type === 'direct') return 'no proxy is in use';
   if (mode.type === 'system') return "the browser's own settings are in use";
   if (mode.type === 'pac') return `the script ${mode.name} decides for every site`;
@@ -227,6 +249,7 @@ async function setRoute(target) {
   const { url } = tab;
   // Re-read: the options page may have saved since the popup opened.
   const fresh = (await loadAll()).config;
+  const before = routeNow(url).to.id;
   const rule = ruleAbout(fresh, scope) ?? { ...createRule(target ?? ''), pattern: scope };
   let at = fresh.rules.indexOf(rule);
   if (at >= 0) fresh.rules.splice(at, 1);
@@ -251,9 +274,10 @@ async function setRoute(target) {
     }
   }
   config = fresh;
-  rerouted = true;
+  // Outside Auto mode a rule changes nothing yet, and there is nothing to load again.
+  if (routeNow(url).to.id !== before) rerouted = true;
   render();
-  await chrome.storage.local.set({ config: fresh });
+  await write({ config: fresh });
 }
 
 /**
@@ -318,8 +342,9 @@ function renderSite() {
   const scopes = siteScopes(url.hostname);
   if (!scopes.includes(scope)) scope = scopes[0] ?? '';
   const now = routeNow(url);
+  // A rule that is switched off decides nothing: the site has no rule then.
   const own = ruleAbout(config, scope);
-  const chosen = own?.target ?? null;
+  const chosen = own?.enabled ? own.target : null;
   const mode = findProfile(config, activeId) ?? SYSTEM_PROFILE;
   const inAuto = mode.type === 'auto';
   const shown = now.rule;
@@ -345,22 +370,24 @@ function renderSite() {
   let note = '';
   let after = '';
   if (!inAuto && chosen === null) {
-    note = `A rule takes effect in Auto mode. Now ${inForce(mode)}.`;
+    note = `A rule takes effect in Auto mode. Now ${inUse(mode)}.`;
   } else if (!inAuto) {
     const to = findProfile(config, chosen ?? '') ?? DIRECT_PROFILE;
-    const rest = findProfile(config, config.defaultTarget) ?? DIRECT_PROFILE;
-    /** @param {Profile} profile */
-    const goes = (profile) =>
-      profile.type === 'direct' ? 'goes Direct' : `goes through ${profile.name}`;
-    note = `Saved, but not in force: ${inForce(mode)}.`;
-    after = `Then ${scope} ${goes(to)} and every other site ${goes(rest)}.`;
+    const goes = to.type === 'direct' ? 'goes Direct' : `goes through ${to.name}`;
+    note = `${scope} has a rule, but Auto is not in use: ${inUse(mode)}.`;
+    after = `Then ${scope} ${goes}, and the other sites go where the Auto rules say.`;
   }
 
   const foot = flatten([
     after &&
       h(
         'button',
-        { type: 'button', id: 'use-auto', onclick: () => void choose(AUTO_PROFILE.id) },
+        {
+          type: 'button',
+          id: 'use-auto',
+          title: after,
+          onclick: () => void choose(AUTO_PROFILE.id),
+        },
         'Switch to Auto',
       ),
     rerouted &&
@@ -420,7 +447,6 @@ function renderSite() {
       h('div', { class: 'chooser' }, h('h2', { class: 'label' }, 'Rule for'), where),
       choices(chosen),
       note && h('p', { class: 'hint', id: 'rule-note' }, note),
-      after && h('p', { class: 'hint', id: 'rule-after' }, after),
     ],
     foot.length > 0 && h('div', { class: 'site-foot' }, foot),
   ];
@@ -430,33 +456,33 @@ function renderSite() {
 // ------------------------------------------------------------------- warnings
 
 /**
- * A proxy error in words, with the browser's own code after it.
+ * A proxy error in words, with the browser's own code after it. The code is
+ * all the service worker keeps of an error: the browser's longer description
+ * can quote an address, when a script fails on one.
  *
  * @param {string} error  Such as "net::ERR_PROXY_CONNECTION_FAILED".
- * @param {string} details
  * @returns {string}
  */
-function proxyErrorText(error, details) {
-  const code = error.replace(/^net::/, '');
-  const extra = details ? `${code}: ${details}` : code;
+function proxyErrorText(error) {
+  const code = error.replace(/^net::/, '').slice(0, 60);
   if (/PROXY_CONNECTION_FAILED|SOCKS_CONNECTION/.test(code)) {
     const what = 'The browser could not connect to the proxy.';
-    return `${what} Sites sent through it will not load. (${extra})`;
+    return `${what} Sites sent through it will not load. (${code})`;
   }
   if (/TUNNEL_CONNECTION_FAILED/.test(code)) {
-    return `The proxy refused to open a connection to a site. (${extra})`;
+    return `The proxy refused to open a connection to a site. (${code})`;
   }
   if (/PROXY_AUTH|PROXY_CERTIFICATE/.test(code)) {
-    return `The proxy did not accept the browser. (${extra})`;
+    return `The proxy did not accept the browser. (${code})`;
   }
   if (/PAC_|MANDATORY_PROXY/.test(code)) {
-    return `The PAC script could not be used. (${extra})`;
+    return `The PAC script could not be used. (${code})`;
   }
-  return `The proxy reported a problem. (${extra})`;
+  return `The proxy reported a problem. (${code})`;
 }
 
 async function renderWarnings() {
-  const messages = [];
+  const messages = unsaved ? [unsaved] : [];
   const { levelOfControl } = await chrome.proxy.settings.get({ incognito: false });
   if (levelOfControl === 'controlled_by_other_extensions') {
     messages.push(
@@ -474,12 +500,12 @@ async function renderWarnings() {
   /** @type {unknown} */
   const proxyError = stored.proxyError;
   if (typeof applyError === 'string' && applyError) {
-    messages.push(`This mode could not be applied: ${applyError}`);
+    messages.push(`This mode is not in use: ${applyError}`);
   }
   if (typeof proxyError === 'object' && proxyError !== null) {
-    const { at, error, details } = /** @type {Record<string, unknown>} */ (proxyError);
+    const { at, error } = /** @type {Record<string, unknown>} */ (proxyError);
     if (typeof at === 'number' && Date.now() - at < 60_000) {
-      messages.push(proxyErrorText(String(error), typeof details === 'string' ? details : ''));
+      messages.push(proxyErrorText(String(error)));
     }
   }
 
@@ -513,7 +539,9 @@ function render() {
   const path = focusPath();
   renderModes();
   renderSite();
-  if (path) /** @type {HTMLElement | null} */ (document.querySelector(path))?.focus();
+  // A button that is gone ("Switch to Auto", once in Auto) hands it to the mode in use.
+  const found = path && (document.querySelector(path) ?? document.querySelector('.mode.active'));
+  if (found instanceof HTMLElement) found.focus();
 }
 
 async function main() {

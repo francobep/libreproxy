@@ -122,8 +122,9 @@ export function icon(name) {
 }
 
 /**
- * A link that leaves the extension. It opens in a new tab, and the page it
- * opens is told nothing about where the click came from. Only https
+ * A link that leaves the extension. It opens in a new tab, which a screen
+ * reader is told in words, and the page it opens is told nothing about where
+ * the click came from. Only https
  * addresses are accepted, and the audit holds the list of every address the
  * extension contains.
  *
@@ -135,7 +136,7 @@ export function link(address, ...children) {
   if (!address.startsWith('https://')) {
     throw new Error(`link(): "${address}" is not an https address`);
   }
-  const anchor = h('a', null, ...children);
+  const anchor = h('a', null, ...children, h('span', { class: 'unseen' }, ' (opens in a new tab)'));
   anchor.href = address;
   anchor.target = '_blank';
   anchor.rel = 'noopener noreferrer';

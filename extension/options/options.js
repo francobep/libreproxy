@@ -5,8 +5,7 @@
 // "About". Edits go into a draft; nothing reaches storage (and so the
 // browser's proxy settings) until "Save changes" passes validation.
 
-import { $, errorText, flatten, h, icon, link, readTextFile, saveFile } from '../lib/dom.js';
-import { LINKS } from '../lib/links.js';
+import { $, errorText, flatten, h, icon, readTextFile, saveFile } from '../lib/dom.js';
 import {
   AUTO_PROFILE,
   COLORS,
@@ -34,6 +33,7 @@ import {
 } from '../lib/model.js';
 import { routeOf } from '../lib/pac.js';
 import { loadAll } from '../lib/store.js';
+import { aboutPage } from './about.js';
 
 /**
  * @typedef {import('../lib/dom.js').Children} Children
@@ -70,40 +70,22 @@ const MODE_LABELS = {
   auto: 'Auto (by rules)',
   system: 'System (browser settings)',
 };
-/**
- * The project's pages that "About" lists: an icon, a title and a line on what is
- * there. The addresses themselves are in lib/links.js.
- *
- * @type {Readonly<Record<string, readonly [mark: string, title: string, detail: string]>>}
- */
-const PAGES = {
-  source: ['code', 'Source code', 'Every line, to read, change and share'],
-  verify: [
-    'search',
-    'Check this copy against the source',
-    'How to compare what is installed with what is published',
-  ],
-  problems: ['warning', 'Report a problem or suggest something', 'The public list of issues'],
-  changes: ['list', 'What changed in each version', 'The changelog'],
-  privacy: ['eyeOff', 'Privacy policy', 'What is stored, read and sent'],
-  security: [
-    'lock',
-    'Report a security problem privately',
-    'How to reach the maintainers without publishing it',
-  ],
-  threats: ['shield', 'How it is protected', 'What it defends against, and where that stops'],
-  contributing: ['plus', 'Take part', 'How to propose a change'],
-  licence: ['file', 'Licence', 'GNU General Public License, version 3'],
-};
 /** What can take the keyboard focus. */
 const CAN_FOCUS = ':is(button, input, select, textarea, summary, a):not(:disabled)';
 /** The page shown while there is nothing to edit yet. */
 const START = 'start';
 const ABOUT = 'about';
 const VERSION = chrome.runtime.getManifest().version;
+/** The width below which options.css puts the list above the page. */
+const NARROW = '(max-width: 640px)';
+/** Why a mode cannot be put in use while there are unsaved edits. */
+const SAVE_FIRST = 'Save your changes first.';
 
 let draft = normalizeConfig(null);
-let savedJson = JSON.stringify(draft); // what we last read from or wrote to storage
+// What storage holds, as text and as settings: what we last read from it or
+// wrote to it. The mode in use is looked up here, never in the draft.
+let savedJson = JSON.stringify(draft);
+let saved = normalizeConfig(null);
 /** @type {string} */
 let activeId = SYSTEM_PROFILE.id; // the mode in force
 // What the main panel shows: the first steps, "About", the rules of Auto
@@ -129,7 +111,7 @@ let statusTimer = 0;
 async function reload() {
   const all = await loadAll();
   draft = all.config;
-  savedJson = JSON.stringify(draft);
+  remember(draft);
   activeId = all.activeId;
   dirty = false;
   stale = false;
@@ -143,8 +125,42 @@ async function reload() {
   render();
 }
 
+/** @param {Config} config  What storage holds now. */
+function remember(config) {
+  savedJson = JSON.stringify(config);
+  saved = normalizeConfig(JSON.parse(savedJson));
+}
+
+/**
+ * Writes to storage and takes note of what is there now. A write the browser
+ * refuses (the settings can be too large for it) changes nothing, and says so.
+ *
+ * @param {{ config?: Config, activeId?: string }} update
+ * @param {string} failed  How the message starts when the write is refused.
+ * @returns {Promise<boolean>}  Whether it was written.
+ */
+async function store(update, failed) {
+  const before = { json: savedJson, mode: activeId };
+  // Known before the write, so that the change it causes is seen as our own.
+  if (update.config) savedJson = JSON.stringify(update.config);
+  if (update.activeId) activeId = update.activeId;
+  try {
+    await chrome.storage.local.set(update);
+  } catch (error) {
+    savedJson = before.json;
+    activeId = before.mode;
+    showMessage(`${failed} The browser refused to store it: ${errorText(error)}`);
+    return false;
+  }
+  showMessage('');
+  if (update.config) remember(update.config);
+  return true;
+}
+
 function touch() {
   dirty = true;
+  // The list a refused save left on the page follows the edits.
+  if (showEmpty) showProblems(validateConfig(draft));
   renderNav();
   renderBars();
   for (const refresh of afterTouch) refresh();
@@ -168,18 +184,16 @@ async function save() {
   // settings back to the browser, and say so.
   let message = 'Saved.';
   if (!findProfile(config, activeId)) {
-    const gone = findProfile(normalizeConfig(JSON.parse(savedJson)), activeId);
-    const name = gone?.name ?? 'The mode';
+    const name = findProfile(saved, activeId)?.name ?? 'The mode';
     message = `${name} was in use and is gone. Mode is now System (the browser's own settings).`;
-    activeId = SYSTEM_PROFILE.id;
-    update.activeId = activeId;
+    update.activeId = SYSTEM_PROFILE.id;
   }
+  // Nothing on the page changes until the browser has taken the settings.
+  if (!(await store(update, 'Nothing was saved.'))) return;
   draft = config;
-  savedJson = JSON.stringify(config);
   dirty = false;
   stale = false;
   showEmpty = false;
-  await chrome.storage.local.set(update);
   render();
   say(message);
 }
@@ -249,7 +263,9 @@ function onStorageChanged(changes, area) {
       activeId = all.activeId;
       const path = focusPath();
       renderNav();
-      if (!dirty) renderEditor();
+      // Unsaved edits stay as they are; what says which mode is in use follows.
+      if (dirty) for (const refresh of afterTouch) refresh();
+      else renderEditor();
       focusOn(path);
     });
   }
@@ -285,7 +301,10 @@ function focusPath() {
   }
   if (id) return `.sidebar [data-id="${CSS.escape(id)}"]`;
   const label = el.getAttribute('aria-label');
-  return label ? `#editor [aria-label="${CSS.escape(label)}"]` : '';
+  if (label) return `#editor [aria-label="${CSS.escape(label)}"]`;
+  // Something of the page that cannot be found again: render() then falls
+  // back to the entry of the page that is open.
+  return el.closest('main') ? '#gone' : '';
 }
 
 /**
@@ -294,7 +313,8 @@ function focusPath() {
  */
 function focusOn(path) {
   const el = path ? document.querySelector(path) : null;
-  if (!(el instanceof HTMLElement) || !el.matches(CAN_FOCUS)) return false;
+  // A hidden control (a button of the save bar once it is put away) cannot take it.
+  if (!(el instanceof HTMLElement) || !el.matches(CAN_FOCUS) || !el.checkVisibility()) return false;
   el.focus();
   return true;
 }
@@ -339,6 +359,8 @@ function paintDot(dot, profile) {
 function show(id) {
   selected = id;
   render();
+  // In a narrow window the list is above the page it opens: bring the page up.
+  if (matchMedia(NARROW).matches) $('#editor').scrollIntoView({ block: 'start' });
 }
 
 /**
@@ -400,7 +422,7 @@ function renderNav() {
     );
   const proxies = draft.profiles.filter((profile) => profile.type === 'fixed');
   const scripts = draft.profiles.filter((profile) => profile.type === 'pac');
-  const parts = [
+  const list = [
     !draft.profiles.length && navItem(START, icon('arrowRight'), 'First steps', 'Two things to do'),
     navHead('Auto mode'),
     navItem(
@@ -416,36 +438,41 @@ function renderNav() {
       ? scripts.map(item)
       : h('p', { class: 'nav-empty' }, 'None. Most people need none.'),
   ];
-  $('#nav').replaceChildren(...flatten(parts));
+  $('#nav').replaceChildren(...flatten(list));
   $('#about-nav').replaceChildren(
     navItem(ABOUT, icon('about'), 'About', 'What it can and cannot do'),
   );
 
-  const mode = findProfile(draft, activeId) ?? SYSTEM_PROFILE;
-  $('#mode-now').replaceChildren(
-    h('h2', { class: 'label' }, 'Mode'),
+  // The mode in use is what is saved, whatever the draft says. A proxy that
+  // was deleted here stays in use until the deletion is saved.
+  const mode = findProfile(saved, activeId) ?? SYSTEM_PROFILE;
+  /** @param {Profile} to */
+  const stop = (to) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'small',
+        id: `mode-${to.id}`,
+        title: MODE_LABELS[to.id],
+        'aria-pressed': String(mode.id === to.id),
+        onclick: () => void useMode(to.id),
+      },
+      to.name,
+    );
+  const parts = [
+    h('h2', { class: 'label' }, 'Mode in use'),
+    h('p', { class: 'mode-name', id: 'mode-name' }, dotFor(mode), mode.name || 'Unnamed'),
+    !findProfile(draft, mode.id) &&
+      h('p', { class: 'hint', id: 'mode-gone' }, 'Deleted here, and in use until you save.'),
     h(
       'div',
-      { class: 'mode-pick' },
-      dotFor(mode),
-      h(
-        'select',
-        {
-          id: 'mode-select',
-          value: mode.id,
-          'aria-label': 'Mode in use',
-          onchange: (event) => void useMode(event.currentTarget.value),
-        },
-        [DIRECT_PROFILE, AUTO_PROFILE, ...draft.profiles, SYSTEM_PROFILE].map((profile) =>
-          h(
-            'option',
-            { value: profile.id },
-            MODE_LABELS[profile.id] ?? (profile.name || 'Unnamed'),
-          ),
-        ),
-      ),
+      { class: 'mode-stop', role: 'group', 'aria-label': 'Use no proxy' },
+      stop(DIRECT_PROFILE),
+      stop(SYSTEM_PROFILE),
     ),
-  );
+  ];
+  $('#mode-now').replaceChildren(...flatten(parts));
 }
 
 function renderEditor() {
@@ -457,13 +484,24 @@ function renderEditor() {
   if (profile?.type === 'fixed') parts = proxyEditor(profile);
   else if (profile?.type === 'pac') parts = scriptEditor(profile);
   else if (selected === START) parts = startPage();
-  else if (selected === ABOUT) parts = aboutPage();
+  else if (selected === ABOUT) parts = aboutPage(aboutMark(), VERSION);
   else parts = rulesEditor();
   $('#editor').replaceChildren(...flatten(parts));
   if (fields.size) {
     markFields();
     afterTouch.push(markFields);
   }
+}
+
+/**
+ * The project's mark for "About". The page's own HTML holds the picture;
+ * h() does not load images.
+ */
+function aboutMark() {
+  const mark = /** @type {HTMLImageElement} */ ($('#about-mark').cloneNode());
+  mark.id = '';
+  mark.hidden = false;
+  return mark;
 }
 
 /**
@@ -511,23 +549,22 @@ function nowInUse(mode) {
 }
 
 /**
- * Puts a mode in use without going through the toolbar.
+ * Puts a mode in use without going through the toolbar. It writes the mode
+ * and nothing else: unsaved edits are never saved along the way, so a proxy
+ * or rules that are not saved yet cannot be put in use. Stopping always can.
  *
  * @param {string} id
  */
 async function useMode(id) {
-  // A proxy or rules that are not saved yet cannot be in use. Stopping always can.
-  const needsSave = dirty && id !== DIRECT_PROFILE.id && id !== SYSTEM_PROFILE.id;
-  if (needsSave) await save();
-  if (needsSave && dirty) return;
+  const stops = id === DIRECT_PROFILE.id || id === SYSTEM_PROFILE.id;
+  if (dirty && !stops) return;
   // The button that was pressed turns into the other one of the pair.
   const from = document.activeElement?.id ?? '';
-  activeId = id;
-  await chrome.storage.local.set({ activeId: id });
+  if (!(await store({ activeId: id }, 'The mode was not changed.'))) return;
   render();
   if (from === 'use-mode') focusOn('#stop-mode');
   if (from === 'stop-mode') focusOn('#use-mode');
-  say(nowInUse(findProfile(draft, id) ?? SYSTEM_PROFILE));
+  say(nowInUse(findProfile(saved, id) ?? SYSTEM_PROFILE));
 }
 
 /**
@@ -543,17 +580,39 @@ function useControl(id, label) {
       h('span', { class: 'tag accent', id: 'use-mode' }, icon('check'), 'In use'),
       h(
         'button',
-        {
-          type: 'button',
-          class: 'quiet',
-          id: 'stop-mode',
-          onclick: () => void useMode(DIRECT_PROFILE.id),
-        },
+        { type: 'button', id: 'stop-mode', onclick: () => void useMode(DIRECT_PROFILE.id) },
         'Stop (go Direct)',
       ),
     ];
   }
-  return [h('button', { type: 'button', id: 'use-mode', onclick: () => void useMode(id) }, label)];
+  return [
+    dirty && h('span', { class: 'hint', id: 'use-hint' }, SAVE_FIRST),
+    h(
+      'button',
+      {
+        type: 'button',
+        id: 'use-mode',
+        disabled: dirty,
+        'aria-describedby': dirty ? 'use-hint' : undefined,
+        onclick: () => void useMode(id),
+      },
+      label,
+    ),
+  ];
+}
+
+/**
+ * The same, in a place of its own that follows the edits and the mode.
+ *
+ * @param {string} id
+ * @param {string} label
+ */
+function useSlot(id, label) {
+  const slot = h('span', { class: 'use-slot' });
+  const fill = () => slot.replaceChildren(...flatten(useControl(id, label)));
+  fill();
+  afterTouch.push(fill);
+  return slot;
 }
 
 // ---------------------------------------------------------------- first steps
@@ -614,150 +673,6 @@ function startPage() {
             ),
           ),
         ),
-      ),
-    ),
-  ];
-}
-
-// ---------------------------------------------------------------------- about
-
-/**
- * One line of a list of things, after a mark.
- *
- * @param {string} mark  An icon's name.
- * @param {...Children} text
- */
-function point(mark, ...text) {
-  return h('li', null, icon(mark), h('span', null, ...text));
-}
-
-/**
- * What one entry of the list of the project's pages shows.
- *
- * @param {readonly [mark: string, title: string, detail: string]} page
- * @returns {Children[]}
- */
-function entry(page) {
-  const [mark, title, detail] = page;
-  return [icon(mark), h('span', null, title, h('small', null, detail)), icon('external')];
-}
-
-/** @returns {Children[]} */
-function aboutPage() {
-  // The page's own HTML holds the picture; h() does not load images.
-  const mark = /** @type {HTMLImageElement} */ ($('#about-mark').cloneNode());
-  mark.removeAttribute('id');
-  mark.hidden = false;
-  return [
-    h(
-      'div',
-      { class: 'about' },
-      h(
-        'div',
-        { class: 'about-head' },
-        mark,
-        h(
-          'div',
-          null,
-          h('h1', null, 'LibreProxy ', h('span', { class: 'tag', id: 'about-version' }, VERSION)),
-          h(
-            'p',
-            { class: 'lead' },
-            'Switches the proxy of your browser: off, one proxy for every site, or a proxy ',
-            'chosen site by site. Free software by the LibreProxy authors, with no account, no ',
-            'ads and no tracking.',
-          ),
-        ),
-      ),
-      h(
-        'div',
-        { class: 'pair' },
-        h(
-          'section',
-          { class: 'card' },
-          h('h2', null, 'What it can do'),
-          h(
-            'ul',
-            { class: 'can' },
-            point('check', "Set the browser's proxy settings."),
-            point('check', 'Keep your proxies and rules on this device.'),
-            point(
-              'check',
-              'See the address of the tab you are on, only when you click its toolbar button.',
-            ),
-          ),
-        ),
-        h(
-          'section',
-          { class: 'card' },
-          h('h2', null, 'What it cannot do'),
-          h(
-            'ul',
-            { class: 'cannot' },
-            point('close', 'Read or change the pages you visit.'),
-            point('close', 'See your requests, your history or your other tabs.'),
-            point(
-              'close',
-              'Send or fetch anything in the background: the browser blocks every connection ',
-              'from its pages and its worker. The only way out is a link you click, and every ',
-              "link leads to the project's own pages.",
-            ),
-            point(
-              'close',
-              'Store or send a proxy login. If a proxy asks for one, the browser asks you.',
-            ),
-          ),
-        ),
-      ),
-      h(
-        'p',
-        { class: 'hint' },
-        'The browser enforces this through the permissions LibreProxy has: proxy, storage and ',
-        "activeTab, and no access to any site. The project's audit and tests check every point ",
-        'on each change. ',
-        link(LINKS.permissions, 'Every permission, explained'),
-      ),
-      h(
-        'section',
-        { class: 'card' },
-        h('h2', null, 'Your data'),
-        h(
-          'ul',
-          { class: 'can facts' },
-          point(
-            'server',
-            'Your proxies, rules and scripts are kept on this device only, as plain text in ',
-            "the browser's storage. They are not synced to an account.",
-          ),
-          point('lock', 'No proxy login is ever stored.'),
-          point('eyeOff', 'Nothing leaves this device.'),
-          point('export', 'A backup is a file you save yourself, where you choose.'),
-          point('trash', 'Removing the extension deletes all of it.'),
-        ),
-      ),
-      h(
-        'section',
-        { class: 'card' },
-        h('h2', null, 'Open source'),
-        h(
-          'ul',
-          { class: 'links' },
-          h('li', null, link(LINKS.source, entry(PAGES.source))),
-          h('li', null, link(LINKS.verify, entry(PAGES.verify))),
-          h('li', null, link(LINKS.problems, entry(PAGES.problems))),
-          h('li', null, link(LINKS.changes, entry(PAGES.changes))),
-          h('li', null, link(LINKS.privacy, entry(PAGES.privacy))),
-          h('li', null, link(LINKS.security, entry(PAGES.security))),
-          h('li', null, link(LINKS.threats, entry(PAGES.threats))),
-          h('li', null, link(LINKS.contributing, entry(PAGES.contributing))),
-          h('li', null, link(LINKS.licence, entry(PAGES.licence))),
-        ),
-      ),
-      h(
-        'p',
-        { class: 'hint', id: 'licence-note' },
-        'LibreProxy is free software under the GNU General Public License, version 3 or later: ',
-        'you may use it, study it, share it and change it. It comes with no warranty.',
       ),
     ),
   ];
@@ -961,6 +876,7 @@ function proxyEditor(profile) {
     profile.overrides[key] = scheme ? blankServer(scheme) : null;
     touch();
     renderEditor();
+    /** @type {HTMLDetailsElement} */ ($('#overrides')).open = true;
     focusOn(`#editor [aria-label="${key}:// sites: protocol"]`);
   };
   const showRules = () => show(AUTO_PROFILE.id);
@@ -986,7 +902,11 @@ function proxyEditor(profile) {
           'p',
           { class: 'hint' },
           `${uses} Auto ${uses === 1 ? 'rule sends' : 'rules send'} sites through this proxy. `,
-          h('button', { type: 'button', class: 'link', onclick: showRules }, 'Show the Auto rules'),
+          h(
+            'button',
+            { type: 'button', class: 'link', id: 'show-rules', onclick: showRules },
+            'Show the Auto rules',
+          ),
         ),
       );
     } else if (!idle) {
@@ -1108,7 +1028,7 @@ function scriptEditor(profile) {
     },
   });
   return [
-    profileHead(profile, useControl(profile.id, 'Use for every site')),
+    profileHead(profile, useSlot(profile.id, 'Use for every site')),
     h('h2', null, 'Script'),
     h(
       'p',
@@ -1360,8 +1280,34 @@ function rulesEditor() {
     oninput: refresh,
   });
 
+  /**
+   * Shows the answer. It is read out when it changes, so it is written again
+   * only when it says something new, not on every edit of a rule.
+   *
+   * @param {string} key  Tells one answer from another.
+   * @param {(string | Node)[]} parts
+   */
+  function answer(key, parts) {
+    if (result.dataset.key === key) return;
+    result.dataset.key = key;
+    result.replaceChildren(...parts);
+  }
+
+  // Rules that nothing uses are easy to mistake for rules at work.
+  const idle = h(
+    'div',
+    { class: 'notice info', id: 'auto-idle' },
+    icon('about'),
+    h(
+      'p',
+      null,
+      'Auto is not in use: these rules do nothing yet. "Use Auto mode", above, puts them to work.',
+    ),
+  );
+
   /** Marks the rules that cannot be saved and the one the address above hits. */
   function refresh() {
+    idle.hidden = activeId === AUTO_PROFILE.id || !draft.rules.length;
     for (const rule of draft.rules) {
       const found = rows.get(rule.id);
       if (!found) continue;
@@ -1374,7 +1320,7 @@ function rulesEditor() {
     const value = probe.value.trim();
     note.textContent = '';
     if (!value) {
-      result.replaceChildren();
+      answer('', []);
       return;
     }
     // What happens in Auto mode, skip lists included: the same answer the
@@ -1382,7 +1328,7 @@ function rulesEditor() {
     const typed = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
     const route = routeOf(draft, AUTO_PROFILE, typed ? value : `https://${value}`);
     if (!route) {
-      result.replaceChildren('That is not an address.');
+      answer('none', ['That is not an address.']);
       return;
     }
     const rule = route.rule >= 0 ? draft.rules[route.rule] : null;
@@ -1396,11 +1342,11 @@ function rulesEditor() {
       const chose = rule ? `${by} chose ${name}` : `${by}, so it would go ${name}`;
       why = `on ${name}'s skip list (${chose})`;
     }
-    result.replaceChildren(
+    answer(`${route.to.id} ${route.to.name} ${route.to.color} ${why}`, [
       dotFor(route.to),
       h('span', { class: 'to' }, route.to.name),
       h('span', { class: 'why' }, why),
-    );
+    ]);
     const hidden = /^https:|^wss:/i.test(route.seen)
       ? ' On https:// the rules see the site only, never the path.'
       : '';
@@ -1430,7 +1376,7 @@ function rulesEditor() {
       'div',
       { class: 'editor-head' },
       h('h1', null, 'Auto rules'),
-      useControl(AUTO_PROFILE.id, 'Use Auto mode'),
+      useSlot(AUTO_PROFILE.id, 'Use Auto mode'),
     ),
     h(
       'p',
@@ -1439,6 +1385,7 @@ function rulesEditor() {
       'one that matches decides where it goes. You can also add a rule from the toolbar ',
       'button while you are on the site.',
     ),
+    idle,
     !draft.profiles.length &&
       h(
         'div',
@@ -1657,11 +1604,24 @@ function readBackup(contents) {
 }
 
 /**
+ * @param {number} number
+ * @param {string} one
+ * @param {string} many
+ * @returns {string}  "1 rule", "5 rules"
+ */
+function count(number, one, many) {
+  return `${number} ${number === 1 ? one : many}`;
+}
+
+/**
  * @param {Config} config
- * @returns {string}  "2 proxies or scripts and 5 rules"
+ * @returns {string}  "2 proxies, 1 script and 5 rules"
  */
 function sizeOf(config) {
-  return `${config.profiles.length} proxies or scripts and ${config.rules.length} rules`;
+  const scripts = config.profiles.filter((profile) => profile.type === 'pac').length;
+  const parts = [count(config.profiles.length - scripts, 'proxy', 'proxies')];
+  if (scripts) parts.push(count(scripts, 'script', 'scripts'));
+  return `${parts.join(', ')} and ${count(config.rules.length, 'rule', 'rules')}`;
 }
 
 /**
@@ -1673,7 +1633,7 @@ function sizeOf(config) {
  * @returns {string}
  */
 function restoreEffect(config) {
-  const mode = findProfile(draft, activeId) ?? SYSTEM_PROFILE;
+  const mode = findProfile(saved, activeId) ?? SYSTEM_PROFILE;
   if (mode.type === 'auto') {
     return 'Auto is in use: the rules in this file decide where sites go as soon as you confirm.';
   }
@@ -1702,14 +1662,15 @@ async function restoreBackup(file) {
   }
   showMessage('');
   const message =
-    `Replace what you have (${sizeOf(draft)}) with what is in "${file.name}" ` +
+    `Replace what is saved (${sizeOf(saved)}) with what is in "${file.name}" ` +
     `(${sizeOf(config)})? This cannot be undone.`;
-  if (!(await confirmDialog(message, 'Replace', restoreEffect(config)))) return;
+  const detail = [restoreEffect(config), dirty && 'Your unsaved changes will be lost.'];
+  if (!(await confirmDialog(message, 'Replace', detail.filter(Boolean).join(' ')))) return;
   // Keep the mode that is in use if the backup still has it, and fall back
   // to "System" otherwise: a file never puts a mode of its choosing in use.
-  const before = findProfile(draft, activeId) ?? SYSTEM_PROFILE;
+  const before = findProfile(saved, activeId) ?? SYSTEM_PROFILE;
   const keep = findProfile(config, activeId) ? activeId : SYSTEM_PROFILE.id;
-  await chrome.storage.local.set({ config, activeId: keep });
+  if (!(await store({ config, activeId: keep }, 'Nothing was restored.'))) return;
   await reload();
   const mode =
     keep === before.id

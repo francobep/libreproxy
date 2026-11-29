@@ -75,8 +75,9 @@ in [`tools/audit.py`](../tools/audit.py).
 
 ## Links out of the extension
 
-The content security policy stops the extension's pages and its worker from making any request,
-but it does not stop navigation: a link that someone clicks opens in a new tab. "About" has such
+The content security policy stops the extension's pages and its worker from making any request.
+It does not stop WebRTC, which the code does not use and the audit forbids, and it does not stop
+navigation: a link that someone clicks opens in a new tab. "About" has such
 links, and they are the only way out of the extension. They are made by one function, `link()`
 in [`lib/dom.js`](../extension/lib/dom.js), which accepts only `https://` addresses and opens
 them with `noopener noreferrer`; every address is in

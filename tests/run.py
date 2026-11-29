@@ -18,6 +18,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -441,7 +442,8 @@ def generated_pac(t: Env) -> None:
     )
     in_auto = [["direct", "list", -1], ["direct", "own", -1], ["fa", "", -1], ["fb", "", 0]]
     expect("Auto: the answer for a site follows the rules and the chosen proxy's skip list", said[0], in_auto)
-    one_proxy = [["direct", "list", -1], ["direct", "own", -1], ["fa", "", -1], ["fa", "", -1]]
+    # (Via A's own list names localhost, and the browser reads that list itself in this mode.)
+    one_proxy = [["direct", "list", -1], ["direct", "list", -1], ["fa", "", -1], ["fa", "", -1]]
     expect("one proxy for every site: the answer follows that proxy's skip list", said[1], one_proxy)
     # ...and the browser agrees, even for a proxy whose list is empty: it never proxies this device's own addresses.
     bare = fixed("fn", "No list", server("http", t.a), bypass=())
@@ -449,9 +451,32 @@ def generated_pac(t: Env) -> None:
     saved = {"config": t.stored_config(), "activeId": "auto"}
     for mode, label in (("fn", "one proxy for every site"), ("auto", "Auto")):
         t.page.eval(f"chrome.storage.local.set({{config: {json.dumps(lone)}, activeId: {json.dumps(mode)}}})")
+        # The title is written once the settings are with the browser; the old ones would answer the same.
+        start = "LibreProxy: No list" if mode == "fn" else "LibreProxy: Auto"
+        titled = f"t.startsWith({json.dumps(start)}) && t.includes('No list')"
+        t.page.wait(f"chrome.action.getTitle({{}}).then(t => {titled})")
         t.goes("http://elsewhere.test/", "A|", f"{label}, with an empty skip list: sites go through the proxy")
         own = "...but the browser reaches this device's own addresses directly"
         t.goes(f"http://localhost:{web}/own", "ORIGIN|", own)
+    # A list that ends in "<-loopback>" takes that exception away, in any spelling, and what the
+    # interface says must follow: the browser reads the list from its last entry.
+    looped = fixed("fl", "Loop", server("http", t.a), bypass=("localhost", "<-LOOPBACK>"))
+    lone = {"version": 2, "profiles": [looped], "rules": [], "defaultTarget": "direct"}
+    t.page.eval(f"chrome.storage.local.set({{config: {json.dumps(lone)}, activeId: 'fl'}})")
+    t.page.wait("chrome.action.getTitle({}).then(t => t.startsWith('LibreProxy: Loop'))")
+    own = f"http://localhost:{web}/looped"
+    t.goes(own, "A|", 'one proxy whose skip list ends in "<-loopback>": this device\'s own addresses go to it too')
+    said = t.page.eval(
+        f"""(async () => {{
+          const {{ routeOf }} = await import('/lib/pac.js');
+          const {{ normalizeConfig }} = await import('/lib/model.js');
+          const config = normalizeConfig({json.dumps(lone)});
+          const route = routeOf(config, config.profiles[0], {json.dumps(own)});
+          return [route.to.id, route.skipped];
+        }})()"""
+    )
+    expect("...and the interface says the same", said, ["fl", ""])
+
     t.page.eval(f"chrome.storage.local.set({json.dumps(saved)})")
     t.page.wait("document.querySelectorAll('#nav .nav-item').length === 7")
     t.goes("http://unmatched.test/back", "A|", "(the settings of the other sections are back)")
@@ -557,14 +582,18 @@ def options_page(t: Env) -> None:
     check("a proxy can be put in use for everything from its own page", active)
     expect("...which then says so", page.eval("document.querySelector('#use-mode').textContent"), "In use")
     expect("...and so does the line about what just happened", t.said(), "Office is now used for every site.")
-    listed = page.eval("document.querySelector('#mode-select').value")
-    expect("the list of modes on the left shows it too", listed, office["id"])
+    named = page.eval("document.querySelector('#mode-name').textContent")
+    expect("the mode in use is named on the left too", named, "Office")
     page.click("#stop-mode")
     stopped = page.wait("chrome.storage.local.get('activeId').then(d => d.activeId === 'direct')")
     check("Stop, next to it, goes Direct", stopped)
-    page.type("#mode-select", office["id"])
-    back = page.wait(f"chrome.storage.local.get('activeId').then(d => d.activeId === {json.dumps(office['id'])})")
-    check("the list of modes on the left puts a mode in use", back)
+    page.click("#mode-system")
+    handed = page.wait("chrome.storage.local.get('activeId').then(d => d.activeId === 'system')")
+    check("the two buttons on the left use no proxy: Direct, or System", handed)
+    pressed = page.eval("[...document.querySelectorAll('.mode-stop button')].map(e => e.getAttribute('aria-pressed'))")
+    expect("...and they say which of the two is in use", pressed, ["false", "true"])
+    page.click("#use-mode")
+    page.wait(f"chrome.storage.local.get('activeId').then(d => d.activeId === {json.dumps(office['id'])})")
 
     # The rules of Auto mode.
     page.click("#nav .nav-item[data-id=auto]")
@@ -642,13 +671,19 @@ def options_page(t: Env) -> None:
     wanted = f"LibreProxy {manifest['version']} · GPL-3.0-or-later"
     expect("...and so does the line under the list on the left", footer, wanted)
     links = page.eval("[...document.querySelectorAll('#editor a')].map(a => [a.href, a.target, a.rel])")
-    allowed = page.eval("import('/lib/links.js').then(m => Object.values(m.LINKS))")
+    # Compared with the list the audit holds, not with the extension's own.
+    policy = (ROOT / "tools" / "audit.py").read_text()
+    allowed = re.findall(r'"(https://[^"]+)",', policy.split('"links": [', 1)[1].split("]", 1)[0])
     odd = [link for link in links if link[0] not in allowed or link[1:] != ["_blank", "noopener noreferrer"]]
     check(
         "every link leads to one of the project's own pages, in a new tab that is told nothing",
-        len(links) == 10 and not odd and all(address.startswith("https://") for address in allowed),
+        len(links) == 11 and len(allowed) == 11 and not odd,
         odd or links,
     )
+    told = page.eval("[...document.querySelectorAll('#editor a .unseen')].map(e => e.textContent.trim())")
+    expect("...and a screen reader is told that each one opens a new tab", set(told), {"(opens in a new tab)"})
+    groups = page.eval("['does', 'cannot', 'never'].map(id => document.querySelectorAll(`#about-${id} li`).length)")
+    expect("About tells apart what it does, what the browser forbids and what only its code forbids", groups, [3, 4, 4])
     refused = page.eval(
         "import('/lib/dom.js').then(m => { try { m.link('javascript:alert(1)', 'x'); return 'allowed'; }"
         " catch (e) { return e.message; } })"
@@ -701,7 +736,7 @@ def backup_round_trip(t: Env) -> None:
     expect("importing the backup restores everything", restored, before)
     active = page.eval("chrome.storage.local.get('activeId').then(d => d.activeId)")
     expect("importing keeps the mode that is in force", active, "auto")
-    said = page.wait("document.querySelector('#status').textContent")
+    said = page.wait("(text => text.includes('Restored') && text)(document.querySelector('#status').textContent)")
     check("...and says what was restored, and that the mode did not change", "Mode unchanged: Auto." in said, said)
 
     shown = "!document.querySelector('#message').hidden && document.querySelector('#message').textContent"
@@ -737,6 +772,71 @@ def backup_round_trip(t: Env) -> None:
     stored = page.wait(f"chrome.storage.local.get('config').then(d => {find} && d.config)")
     leftovers = [word for word in ("username", "password", "s3cret") if word in json.dumps(stored)]
     check("a login in an imported file is dropped, not stored", not leftovers, leftovers)
+
+    # The mode in use is what is saved, never what is being edited. Via A is put in use and then
+    # deleted without saving: the browser still uses it, and the page must not say otherwise.
+    mode_name = "document.querySelector('#mode-name').textContent"
+    t.activate("fa")
+    page.wait(f"{mode_name} === 'Via A'")
+
+    def delete_via_a() -> None:
+        page.click("#nav .nav-item[data-id=fa]")
+        page.click("#delete-profile")
+        page.click("#confirm-ok")
+        page.wait("!!document.querySelector('#mode-gone')")
+
+    delete_via_a()
+    still = page.eval(mode_name)
+    expect("a proxy in use that is deleted but not saved is still named as the mode in use", still, "Via A")
+    t.goes("http://anything.test/still", "A|", "...because the browser still uses it")
+    hint = "document.querySelector('#use-hint').textContent"
+    held = page.eval(f"(b => b.disabled && {hint})(document.querySelector('#use-mode'))")
+    expect("while there are unsaved changes no mode can be put in use from this page", held, "Save your changes first.")
+    # A restore now works from what is saved, too: Via A is in use, and the file's Via A points at proxy B.
+    moved = json.loads(json.dumps(data))
+    next(p for p in moved["config"]["profiles"] if p["id"] == "fa")["proxy"]["port"] = port_of(t.b)
+    elsewhere = Path(t.downloads) / "moved.json"
+    elsewhere.write_text(json.dumps(moved))
+    set_file_input(page, "#import-file", str(elsewhere))
+    page.wait("document.querySelector('#confirm-dialog').open")
+    asked = page.eval("document.querySelector('#confirm-message').textContent")
+    sizes = "Replace what is saved (6 proxies, 1 script and"
+    check("restoring counts what is saved, not what is being edited", asked.startswith(sizes), asked)
+    effect = page.eval("document.querySelector('#confirm-detail').textContent")
+    wanted = (
+        "Via A is in use: the file's version of it takes over as soon as you confirm. "
+        "Your unsaved changes will be lost."
+    )
+    expect("...and says that the proxy in use will change, and that the edits will be lost", effect, wanted)
+    page.click("#confirm-ok")
+    t.goes("http://anything.test/moved", "B|", "...which is what then happens")
+    said = page.wait("(text => text.includes('Restored') && text)(document.querySelector('#status').textContent)")
+    check("...and the line about it says that the mode is still the same", "Mode unchanged: Via A." in said, said)
+
+    # Saving the deletion of the proxy in use hands the proxy settings back to the browser, and says so.
+    delete_via_a()
+    page.click("#save")
+    page.wait("chrome.storage.local.get('activeId').then(d => d.activeId === 'system')")
+    wanted = "Via A was in use and is gone. Mode is now System (the browser's own settings)."
+    expect("saving the deletion of the proxy in use says that the mode is now System", t.said(), wanted)
+    expect("...and so does the name on the left", page.eval(mode_name), "System")
+
+    # A write the browser refuses changes nothing on the page, and says so.
+    page.click("#nav .nav-item[data-id=fb]")
+    page.type("#editor .name", "Never stored")
+    refuse = "chrome.storage.local.set = () => Promise.reject(new Error('QUOTA_BYTES quota exceeded'))"
+    page.eval(f"(() => {{ window.realSet = chrome.storage.local.set; {refuse}; }})()")
+    page.click("#save")
+    message = page.wait("!document.querySelector('#message').hidden && document.querySelector('#message').textContent")
+    refused = "Nothing was saved." in message and "quota exceeded" in message
+    check("a save the browser refuses says so", refused, message)
+    check("...and the changes stay unsaved on the page", not page.eval("document.querySelector('#save-bar').hidden"))
+    page.eval("(() => { chrome.storage.local.set = window.realSet; })()")
+    page.click("#discard")
+
+    page.eval(f"chrome.storage.local.set({{config: {json.dumps(stored)}, activeId: 'auto'}})")
+    page.wait(f"document.querySelectorAll('#nav .nav-item').length === {len(stored['profiles']) + 1}")
+    page.wait(f"{mode_name} === 'Auto'")
 
 
 def toolbar_popup(t: Env) -> None:
@@ -779,8 +879,12 @@ def toolbar_popup(t: Env) -> None:
         labels[:3] == ["None", "Direct (no proxy)", "Via A"] and len(labels) == 9 and real.eval(chosen) == "None",
         labels,
     )
-    one_bar = "document.documentElement.scrollWidth <= innerWidth && !document.querySelector('#modes').scrollTop"
+    one_bar = "(m => document.documentElement.scrollWidth <= innerWidth && m.scrollHeight <= m.clientHeight)"
+    one_bar += "(document.querySelector('#modes'))"
     check("the popup has one scroll bar at most: nothing in it scrolls by itself", real.eval(one_bar))
+    in_view = "(r => r.top >= 0 && r.bottom <= innerHeight + 1)"
+    in_view += "(document.querySelector('#site').getBoundingClientRect())"
+    check("...and the part about the site stays in view, however many modes there are", real.eval(in_view))
     real.type("#choice", "fb")
     t.goes(f"http://www.shop.test:{web}/checkout", "B|", "one choice sends the site through a proxy")
     shows(real, "...and the popup shows the new route", ["Via B", "rule 1: shop.test"])
@@ -835,12 +939,12 @@ def toolbar_popup(t: Env) -> None:
     wanted = "A rule takes effect in Auto mode. Now no proxy is in use."
     expect("outside Auto mode the popup says so before anything is chosen", before, wanted)
     real.type("#scope", "shop.test")
-    waiting = real.eval("[...document.querySelectorAll('#site .hint')].map(e => e.textContent)")
-    wanted = [
-        "Saved, but not in force: no proxy is in use.",
-        "Then shop.test goes through Via SOCKS5 and every other site goes through Via A.",
-    ]
-    expect("...and that the site's rule is waiting, and what Auto mode would do", waiting, wanted)
+    waiting = real.eval("document.querySelector('#rule-note').textContent")
+    wanted = "shop.test has a rule, but Auto is not in use: no proxy is in use."
+    expect("...and that the site's rule is waiting", waiting, wanted)
+    then = real.eval("document.querySelector('#use-auto').title")
+    wanted = "Then shop.test goes through Via SOCKS5, and the other sites go where the Auto rules say."
+    expect("...and the button that switches says what Auto mode would do", then, wanted)
     real.click("#use-auto")
     t.goes("http://www.shop.test/", "S|www.shop.test:80", "...and switches to Auto mode with one click")
     t.close_popup(real)
@@ -896,7 +1000,7 @@ def hardening(t: Env) -> None:
     stuck = {"version": 2, "profiles": [broken], "rules": [], "defaultTarget": "direct"}
     page.eval(f"chrome.storage.local.set({{config: {json.dumps(stuck)}, activeId: 'fz'}})")
     title = page.wait("chrome.action.getTitle({}).then(t => t.includes('Broken') && t)")
-    failed = "could not be applied" in title
+    failed = "is not in use" in title
     check("a mode that could not be applied is shown as failed in the toolbar, not as in use", failed, title)
     logged = eventually(lambda: [entry for entry in t.browser.problems if "could not apply" in str(entry)], bool)
     check("...and the failure is logged", bool(logged), t.browser.problems)

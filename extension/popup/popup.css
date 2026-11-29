@@ -8,6 +8,11 @@ body {
   width: 360px;
 }
 
+/* What the keyboard reaches is never left under the header. */
+html {
+  scroll-padding-top: 52px;
+}
+
 .bar {
   position: sticky;
   top: 0;
@@ -49,7 +54,7 @@ main > .label {
   gap: 1px;
 }
 
-/* One mode: a mark in its colour, its name, what it does, and a tick when it is the one in force. */
+/* One mode: a mark in its colour, its name, what it does, and a tick when it is the one in use. */
 .mode {
   display: grid;
   grid-template-columns: 12px auto minmax(0, 1fr) 16px;
@@ -119,6 +124,14 @@ main > .label {
   padding: 10px 12px;
 }
 
+/* The part about the site stays in view however many modes there are:
+   the list of modes passes under it. */
+#site {
+  position: sticky;
+  bottom: 0;
+  box-shadow: 0 -10px 12px -10px rgb(0 0 0 / 28%);
+}
+
 .site-head {
   display: flex;
   gap: 8px;
@@ -143,8 +156,12 @@ main > .label {
 }
 
 .route .to {
-  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .route .why {

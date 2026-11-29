@@ -29,7 +29,8 @@ proxy chosen site by site. It is free software, has no dependencies and no build
   each proxy's skip list included.
 - **PAC scripts**: paste a script that picks the proxy. LibreProxy never downloads one.
 - **Save backup** and **Restore backup** keep and bring back everything as one JSON file.
-- **About**, in the options page: the version, what the extension can and cannot do, what it
+- **About**, in the options page: the version, what the extension does, what the browser keeps
+  it from doing and what only its code keeps it from doing, what it
   stores, and links to the source and to where problems are reported.
 - A keyboard shortcut opens the popup: Alt+Shift+P unless you change it on the browser's
   extension shortcuts page.
@@ -41,17 +42,17 @@ Until you choose a mode, LibreProxy leaves the browser's proxy settings alone.
 A proxy switcher decides where all of your traffic goes. This one is built so that you do not
 have to take anyone's word for what it does.
 
-| What we say                                                                                       | What holds us to it                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What you read is what runs: no bundler, no minifier, no third-party code.                         | Releases are `extension/` zipped as it is. [`tools/verify.py`](tools/verify.py) compares any copy, even an installed one, with the source.                      |
-| It makes no network request, ever. The only way out is a link you click, to this project's pages. | There is no `fetch` in the code and the content security policy allows no connection, so the browser would refuse one; the tests try. The audit pins the links. |
-| No telemetry, no analytics, no account. Settings never leave the device.                          | There is no code for it, and [`tools/audit.py`](tools/audit.py) rejects every network channel and synced storage.                                               |
-| Web pages cannot talk to it or load its files.                                                    | No content scripts, no web-accessible resources, no listener for outside messages. The audit rejects a manifest that adds one.                                  |
-| It cannot run code from a string, or turn a string into HTML.                                     | A strict content security policy and Trusted Types make the browser itself refuse. The tests try, and check that it does.                                       |
-| It stores no username or password, and sends none.                                                | A server is a protocol, a host and a port ([`normalizeServer()`](extension/lib/model.js) drops the rest). The tests use a proxy that asks for a login.          |
-| It has access to no site, and sees no request.                                                    | No host permission and no request listener; the audit rejects both. The tests check that only your click on the toolbar button reveals a tab's address.         |
-| It uses 17 browser API calls, and they are listed.                                                | The list is in [`tools/audit.py`](tools/audit.py). A new API, a new permission or a wider policy fails CI until the list is changed in review.                  |
-| Every release can be rebuilt by anyone, bit for bit, and is signed by the workflow that built it. | [`tools/package.py`](tools/package.py) is deterministic; releases carry a checksum and a build provenance attestation.                                          |
+| What we say                                                                                       | What holds us to it                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What you read is what runs: no bundler, no minifier, no third-party code.                         | Releases are `extension/` zipped as it is. [`tools/verify.py`](tools/verify.py) compares any copy, even an installed one, with the source.                    |
+| It makes no network request, ever. The only way out is a link you click, to this project's pages. | The content security policy makes the browser refuse any request; the tests try. What that policy does not cover (links, new tabs, WebRTC) the audit forbids. |
+| No telemetry, no analytics, no account. Settings never leave the device.                          | There is no code for it, and [`tools/audit.py`](tools/audit.py) rejects every network channel and synced storage.                                             |
+| Web pages cannot talk to it or load its files.                                                    | No content scripts, no web-accessible resources, no listener for outside messages. The audit rejects a manifest that adds one.                                |
+| It cannot run code from a string, or turn a string into HTML.                                     | A strict content security policy and Trusted Types make the browser itself refuse. The tests try, and check that it does.                                     |
+| It stores no username or password, and sends none.                                                | A server is a protocol, a host and a port ([`normalizeServer()`](extension/lib/model.js) drops the rest). The tests use a proxy that asks for a login.        |
+| It has access to no site, and sees no request.                                                    | No host permission and no request listener; the audit rejects both. The tests check that only your click on the toolbar button reveals a tab's address.       |
+| It uses 17 browser API calls, and they are listed.                                                | The list is in [`tools/audit.py`](tools/audit.py). A new API, a new permission or a wider policy fails CI until the list is changed in review.                |
+| Every release can be rebuilt by anyone, bit for bit, and is signed by the workflow that built it. | [`tools/package.py`](tools/package.py) is deterministic; releases carry a checksum and a build provenance attestation.                                        |
 
 If you want to review the code, start with [docs/AUDIT.md](docs/AUDIT.md): it gives a reading
 order, says where each sensitive thing lives, and shows how to verify a release. The limits of
