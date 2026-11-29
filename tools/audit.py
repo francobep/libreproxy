@@ -126,7 +126,9 @@ NOT_A_LOCAL_STATIC_IMPORT = re.compile(
 LOGIN = re.compile(r"\b(username|password|authCredentials|onAuthRequired)\b", re.IGNORECASE)
 
 # Ways to make a link or go somewhere without link() in lib/dom.js.
-LINK_MAKING = r"\.href\s*=(?!=)|\bwindow\s*\.\s*open\b|\blocation\s*\.\s*(assign|replace|href)\b|createElement\(\s*['\"]a['\"]"
+LINK_MAKING = (
+    r"\.href\s*=(?!=)|\bwindow\s*\.\s*open\b|\blocation\s*\.\s*(assign|replace|href)\b|createElement\(\s*['\"]a['\"]"
+)
 
 # A browser's name as a word. The lower-case "chrome." of the extension API does not match.
 BROWSER_NAME = re.compile(r"\b(Chrome|Chromium|Edge|Firefox|Safari|Opera|Brave)\b")
