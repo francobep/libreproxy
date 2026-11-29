@@ -1,0 +1,33 @@
+LibreProxy switches your browser's proxy in one click, and lets each site use the proxy you choose.
+
+Pick a mode from the toolbar button:
+• Direct: no proxy.
+• One of your proxies, for every site.
+• Auto: each site goes where your rules say. This site through the office proxy, that one through a SOCKS tunnel, everything else direct.
+• System: hand control back to the browser's own settings.
+
+MADE FOR PEOPLE WHO SWITCH OFTEN
+• The popup shows where the site you are on is going, and why. One click sends it somewhere else; the rule is written for you.
+• Rules by site, by URL wildcard or by regular expression, and a box that tells you which rule decides for any address.
+• HTTP, HTTPS, SOCKS4 and SOCKS5 proxies. Paste host:port and the form fills itself.
+• A different server for http:// and https:// sites, and a list of sites that skip the proxy.
+• PAC scripts, pasted as text.
+• Add many sites at once. Save everything to one backup file and restore it anywhere.
+• The toolbar icon shows the mode in use. Alt+Shift+P opens the popup from the keyboard.
+• Light and dark themes.
+
+OPEN SOURCE, BUILT TO BE CHECKED
+LibreProxy is free software under the GNU General Public License, version 3 or later. There is no company account, no advertising and no telemetry behind it.
+• Three permissions: proxy, storage and activeTab. No access to any site.
+• It cannot read or change pages, and it never sees your requests.
+• It makes no network request at all: no analytics, no account, no update check. The browser refuses any request it would make, and the project's own audit forbids every other way out.
+• It stores no proxy login. If a proxy asks for one, the browser asks you.
+• No build step and no dependencies: what is installed is the source you can read, and each release can be compared file by file with the public repository.
+• The extension's own "About" page says what it does, what the browser keeps it from doing and what only its code keeps it from doing, with links to the source and to the instructions for checking your copy.
+
+WHAT IT CHANGES AND WHAT IT READS
+LibreProxy changes the browser's proxy settings, and only when you choose a mode. Choosing "System" gives them back.
+To show where the current site goes, the popup reads the address of the tab you are on when you click the toolbar button. That address is used on your device; only the site's name is saved, and only if you choose a proxy for it.
+
+Source code, privacy policy and how to verify a release:
+https://github.com/francobep/libreproxy
