@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 The LibreProxy authors */
 
-/* What the keyboard reaches is never left under the bar that saves. */
-html {
-  scroll-padding-bottom: 96px;
+/* What the keyboard reaches in the page is never left under the bar that
+   saves. (Asked of the page's own controls, not of the window: the list on
+   the left stays put, and a window told to keep its lower edge clear would
+   scroll in vain to bring an entry of that list up.) */
+main :is(a, button, input, select, textarea, summary) {
+  scroll-margin-bottom: 96px;
 }
 
 .layout {

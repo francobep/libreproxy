@@ -664,6 +664,7 @@ def options_page(t: Env) -> None:
 
     # About: what this is, which version, and where its source is.
     page.click(".sidebar .nav-item[data-id=about]")
+    expect("a page that is opened starts at its top", page.eval("scrollY"), 0)
     manifest = json.loads((ROOT / "extension" / "manifest.json").read_text())
     shown = page.eval("document.querySelector('#about-version').textContent")
     expect("About shows the version of the manifest", shown, manifest["version"])

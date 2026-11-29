@@ -8,9 +8,9 @@ body {
   width: 360px;
 }
 
-/* What the keyboard reaches is never left under the header. */
-html {
-  scroll-padding-top: 52px;
+/* What the keyboard reaches below the header is never left under it. */
+main :is(button, select) {
+  scroll-margin-top: 52px;
 }
 
 .bar {
