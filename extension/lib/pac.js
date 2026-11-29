@@ -615,6 +615,7 @@ export function routeOf(config, mode, rawUrl) {
 
   // A PAC script, pasted or generated. The browser never asks a script about
   // the addresses of this device, and nothing in a script can change that.
+  /** @type {Profile} */
   let chosen = mode;
   let rule = -1;
   if (mode.type === 'auto') {

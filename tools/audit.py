@@ -323,8 +323,7 @@ def audit_javascript() -> None:
     renamed = [
         name
         for name, text in code.items()
-        if name != "lib/links.js"
-        and re.search(LINK_BY_ANOTHER_NAME, re.sub(IMPORT_LIST, plain_names, text), re.M)
+        if name != "lib/links.js" and re.search(LINK_BY_ANOTHER_NAME, re.sub(IMPORT_LIST, plain_names, text), re.M)
     ]
     check("link() and the list of addresses go by no other name", not renamed, renamed)
 
